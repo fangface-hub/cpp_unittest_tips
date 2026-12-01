@@ -10,13 +10,17 @@ int SUT::Calc(const Dataset& data) {
   if (!x) {
     throw std::invalid_argument("x must be an integer");
   }
-  return static_cast<int>(*x) * 2;
+  return Double(static_cast<int>(*x));
 }
 
 int SUT::Process(const Dataset& data) {
   try {
-    return Calc(data) + 1;  // internal call
+    return Increment(Calc(data));  // internal call
   } catch (const std::invalid_argument&) {
     return -1;
   }
 }
+
+int SUT::Double(int v) { return v * 2; }
+
+int SUT::Increment(int v) { return v + 1; }

@@ -1,11 +1,13 @@
 #pragma once
-// Stub for SUT, compiled into every test build with --include SUTStub.h.
+// Declaration of the SUT stub, compiled into the test with --include SUTStub.h.
 // The production build never uses this header.
 //
-//  - Calc / Process are renamed CalcStub / ProcessStub before SUT.h is read.
-//    test/SUTStub.cpp compiles the real SUT.cpp with the same renaming, so a
-//    call such as Calc(data) inside Process is renamed too and the SUT's
-//    self-calls always reach real code.
+//  - SUT.h is read with "virtual" injected into Calc / Process, so SUT's
+//    internal calls (Calc inside Process) dispatch to SUTStub and can be
+//    stubbed. test/SUTReal.cpp compiles the unmodified SUT.cpp the same way.
+//  - SUTStub overrides them; with useReal it calls SUT::Calc (qualified, so
+//    non-virtual) which is the real code.
+//  - Stub method bodies live in test/SUTStub.cpp.
 //  - SUTStub derives from SUT and defines the original names.
 //  - The final #define turns "SUT" into SUTStub, so the test only ever writes
 //    "SUT" and SUTStub is the only code that knows the real class.
@@ -13,18 +15,24 @@
 #include <map>
 #include <stdexcept>
 
-// Include everything that must not be renamed BEFORE the macros below.
+// Include everything that must not see the macros BEFORE the macros below.
 #include "cppdatasetutil.h"
 
-// Rename the SUT's methods, freeing the original names for the stub class.
-#define Calc CalcStub
-#define Process ProcessStub
+// Make the SUT's methods virtual (test build only) so that calls inside the
+// SUT, such as Calc(data) in Process, dispatch to SUTStub and can be stubbed.
+#define Calc virtual Calc
+#define Process virtual Process
+// Expose protected / private members so the test (and SUTStub) can reach them.
+#define protected public
+#define private public
 // Drop a leftover "#define SUT SUTStub" if this header is seen again.
 #ifdef SUT
 #undef SUT
 #endif
 #include "SUT.h"
 
+#undef private
+#undef protected
 #undef Calc
 #undef Process
 
@@ -56,14 +64,8 @@ class SUTStub : public SUT {
     configMap[m].tag = StubTag::Int;
   }
 
-  int Calc(const Dataset& data) {
-    auto& c = configMap[Method::Calc];
-    return c.useReal ? SUT::CalcStub(data) : c.value.i;
-  }
-  int Process(const Dataset& data) {
-    auto& c = configMap[Method::Process];
-    return c.useReal ? SUT::ProcessStub(data) : c.value.i;
-  }
+  int Calc(const Dataset& data) override;
+  int Process(const Dataset& data) override;
 };
 
 // From here on, "SUT" means the stub.
