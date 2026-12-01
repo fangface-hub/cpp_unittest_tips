@@ -1,0 +1,4 @@
+# Real Calc, zero input.
+target: Calc
+x: 0
+expected: 0

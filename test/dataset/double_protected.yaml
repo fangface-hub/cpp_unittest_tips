@@ -1,0 +1,4 @@
+# protected member, reachable through SUTStub.h.
+target: Double
+x: 21
+expected: 42

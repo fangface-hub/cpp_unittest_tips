@@ -1,0 +1,4 @@
+# Exception branch: Calc throws, Process returns -1.
+target: Process
+x: -1
+expected: -1

@@ -3,7 +3,8 @@
 # C++ 스텁 설계 기법
 
 C++에서 단위 테스트 커버리지 100%를 달성하기 위한 스텁 설계 노하우입니다.
-이 저장소는 [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil)을 사용하는 SUT에 이 기법을 적용한 구체적인 예입니다.
+이 저장소는 SUT에 이 기법을 적용한 구체적인 예입니다.
+테스트는 [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil)로 입력을 만들며, SUT 자체는 이에 의존하지 않습니다.
 
 - 테스트 대상 코드(SUT)를 전혀 수정하지 않음
 - `virtual`과 `private` / `protected`는 테스트 빌드에서만 처리하며 SUT 소스는 수정하지 않음
@@ -16,15 +17,13 @@ C++에서 단위 테스트 커버리지 100%를 달성하기 위한 스텁 설�
 
 ```cpp
 #pragma once
-#include "cppdatasetutil.h"
 
 class SUT {
  public:
-  // 2 * data["x"]; 0 if "x" is absent. Throws std::invalid_argument if "x" is
-  // not an integer.
-  int Calc(const Dataset& data);
-  // Calc(data) + 1; -1 if Calc throws. Calls Calc internally.
-  int Process(const Dataset& data);
+  // 2 * x. Throws std::invalid_argument if x is negative.
+  int Calc(int x);
+  // Calc(x) + 1; -1 if Calc throws. Calls Calc internally.
+  int Process(int x);
 
  protected:
   // 2 * v. Used by Calc.
@@ -43,20 +42,16 @@ class SUT {
 
 #include <stdexcept>
 
-int SUT::Calc(const Dataset& data) {
-  if (!data.contains("x")) {
-    return 0;
+int SUT::Calc(int x) {
+  if (x < 0) {
+    throw std::invalid_argument("x must not be negative");
   }
-  const auto* x = cppdatasetutil::get_if<std::int64_t>(&data["x"].value());
-  if (!x) {
-    throw std::invalid_argument("x must be an integer");
-  }
-  return Double(static_cast<int>(*x));
+  return Double(x);
 }
 
-int SUT::Process(const Dataset& data) {
+int SUT::Process(int x) {
   try {
-    return Increment(Calc(data));  // internal call
+    return Increment(Calc(x));  // internal call
   } catch (const std::invalid_argument&) {
     return -1;
   }
@@ -66,7 +61,7 @@ int SUT::Double(int v) { return v * 2; }
 
 int SUT::Increment(int v) { return v + 1; }
 ```
-`Calc`에는 세 가지 경로(키 없음 / 정수 / 정수 아님)가 있고 `Process`에는 두
+`Calc`에는 두 가지 경로(정상 / 음수 입력)가 있고 `Process`에는 두
 가지 경로(정상 / 예외)가 있습니다. `Process`는 내부에서 `Calc`를 호출합니다.
 
 ## 테스트 스텁
@@ -94,10 +89,9 @@ int SUT::Increment(int v) { return v + 1; }
 #include <stdexcept>
 
 // Include everything that must not see the macros BEFORE the macros below.
-#include "cppdatasetutil.h"
 
 // Make the SUT's methods virtual (test build only) so that calls inside the
-// SUT, such as Calc(data) in Process, dispatch to SUTStub and can be stubbed.
+// SUT, such as Calc(x) in Process, dispatch to SUTStub and can be stubbed.
 #define Calc virtual Calc
 #define Process virtual Process
 // Expose protected / private members so the test (and SUTStub) can reach them.
@@ -142,8 +136,8 @@ class SUTStub : public SUT {
     configMap[m].tag = StubTag::Int;
   }
 
-  int Calc(const Dataset& data) override;
-  int Process(const Dataset& data) override;
+  int Calc(int x) override;
+  int Process(int x) override;
 };
 
 // From here on, "SUT" means the stub.
@@ -160,14 +154,14 @@ class SUTStub : public SUT {
 // The header ends with "#define SUT SUTStub"; this file needs the real name.
 #undef SUT
 
-int SUTStub::Calc(const Dataset& data) {
+int SUTStub::Calc(int x) {
   auto& c = configMap[Method::Calc];
-  return c.useReal ? SUT::Calc(data) : c.value.i;
+  return c.useReal ? SUT::Calc(x) : c.value.i;
 }
 
-int SUTStub::Process(const Dataset& data) {
+int SUTStub::Process(int x) {
   auto& c = configMap[Method::Process];
-  return c.useReal ? SUT::Process(data) : c.value.i;
+  return c.useReal ? SUT::Process(x) : c.value.i;
 }
 ```
 
@@ -177,7 +171,6 @@ int SUTStub::Process(const Dataset& data) {
 // Compiles the unmodified src/SUT.cpp. SUT.h is read with "virtual" injected
 // (same as SUTStub.h) so SUT's internal calls go through SUTStub. Only this
 // object is instrumented.
-#include "cppdatasetutil.h"
 #define Calc virtual Calc
 #define Process virtual Process
 // Expose protected / private members so the test (and SUTStub) can reach them.
@@ -192,8 +185,8 @@ int SUTStub::Process(const Dataset& data) {
 ```
 
 - **`virtual` 주입**: `#include "SUT.h"`를 `#define Calc virtual Calc` / `#define Process virtual Process`로 감싸 테스트 빌드에서만 SUT의 메서드를 가상 함수로 만듭니다. 영향을 받으면 안 되는 헤더(표준·라이브러리 헤더)는 이 매크로들보다 **앞**에 인클루드합니다. 키워드처럼 보이는 매크로는 규격상 미규정이지만 g++/clang++에서는 실제로 동작합니다.
-- **실제 SUT도 같은 방식으로 컴파일**: 실제 빌드는 `SUTStub.h`를 전혀 쓰지 않습니다. `test/SUTReal.cpp`가 `SUT.h`를 읽을 때 같은 매크로를 적용한 뒤 수정하지 않은 `SUT.cpp`를 인클루드합니다. `Process` 안의 `Calc(data)`는 가상 호출이 되므로 **SUT 내부의 자기 호출도 `SUTStub`에 도달해 스텁으로 바꿀 수 있습니다**.
-- **스텁 클래스**: `SUTStub`은 `SUT`를 상속하고 `Calc` / `Process`를 오버라이드합니다(본문은 `SUTStub.cpp`). `useReal`이 참이면 한정 호출 `SUT::Calc(data)`(비가상이므로 재귀 없음)로 실제 코드를 호출하고, 거짓이면 설정된 스텁 값을 반환합니다.
+- **실제 SUT도 같은 방식으로 컴파일**: 실제 빌드는 `SUTStub.h`를 전혀 쓰지 않습니다. `test/SUTReal.cpp`가 `SUT.h`를 읽을 때 같은 매크로를 적용한 뒤 수정하지 않은 `SUT.cpp`를 인클루드합니다. `Process` 안의 `Calc(x)`는 가상 호출이 되므로 **SUT 내부의 자기 호출도 `SUTStub`에 도달해 스텁으로 바꿀 수 있습니다**.
+- **스텁 클래스**: `SUTStub`은 `SUT`를 상속하고 `Calc` / `Process`를 오버라이드합니다(본문은 `SUTStub.cpp`). `useReal`이 참이면 한정 호출 `SUT::Calc(x)`(비가상이므로 재귀 없음)로 실제 코드를 호출하고, 거짓이면 설정된 스텁 값을 반환합니다.
 - **반환 타입**: 늘리려면 `StubValue`(union)에 멤버를, `StubTag`에 값을 추가합니다. 메서드마다 반환 타입이 달라도 `configMap` 하나로 관리할 수 있습니다.
 - 헤더 끝의 **`#define SUT SUTStub`** 덕분에 테스트 코드는 `SUT sut;`만 쓰면 실체가 스텁이 됩니다. `SUTStub.cpp`는 `#undef SUT`로 이를 해제하고 실제 클래스 이름을 사용합니다.
 
@@ -202,41 +195,45 @@ int SUTStub::Process(const Dataset& data) {
 **test/test_sut.cpp** (발췌, `#include "SUTStub.h"`는 쓰지 않음)
 
 ```cpp
-int main() {
-  SUT stub;
+int main(int argc, char** argv) {
+  const std::string dir = argc > 1 ? argv[1] : "test/dataset";
   using Method = SUT::Method;
 
-  Dataset empty;                // Calc: "x" absent
-  Dataset five;
-  five["x"] = 5;                // Calc: integer
-  Dataset text;
-  text["x"] = "five";           // Calc: not an integer
+  for (const auto& [path, d] : Dataset::LoadDirectory(dir)) {
+    SUT sut;
+    // Everything is real unless the case stubs it.
+    sut.SetUseReal(Method::Calc, true);
+    sut.SetUseReal(Method::Process, true);
+    if (d.contains("stub")) {
+      // ... SetUseReal(m, false) and SetStubReturn(m, ...) per stubbed method
+    }
 
-  // Real Calc covers all three paths.
-  stub.SetUseReal(Method::Calc, true);
-  CHECK(stub.Calc(empty) == 0);
-  CHECK(stub.Calc(five) == 10);
-  CHECK_THROWS(stub.Calc(text));
+    const std::string target = Str(d, "target");
+    const int x = Int(d, "x");
+    auto run = [&]() {
+      if (target == "Calc") return sut.Calc(x);
+      if (target == "Process") return sut.Process(x);
+      if (target == "Double") return sut.Double(x);  // protected
+      return sut.Increment(x);                       // private
+    };
 
-  // Stubbed Process.
-  stub.SetStubReturn(Method::Process, 100);
-  CHECK(stub.Process(five) == 100);
-
-  // 실제 Process(내부 Calc도 실제).
-  stub.SetUseReal(Method::Process, true);
-  CHECK(stub.Process(five) == 11);
-  CHECK(stub.Process(text) == -1);  // exception branch
-
-  // Stubbed Calc is used when called from the test.
-  stub.SetUseReal(Method::Calc, false);
-  stub.SetStubReturn(Method::Calc, 42);
-  CHECK(stub.Calc(five) == 42);
-  CHECK(stub.Process(five) == 43);  // Process 안의 Calc도 스텁으로 바뀜
-
-  // protected / private members are reachable because SUTStub.h exposes them.
-  CHECK(stub.Double(21) == 42);
-  CHECK(stub.Increment(41) == 42);
+    if (d.contains("throws")) {
+      // CHECK that run() throws
+    } else {
+      CHECK(path, run() == Int(d, "expected"));
+    }
+  }
 }
+```
+
+Each file in `test/dataset` is one case, for example `process_calc_stubbed.yaml`:
+
+```yaml
+target: Process
+x: 5
+stub:
+  Calc: 42
+expected: 43
 ```
 ## 빌드
 
@@ -258,7 +255,7 @@ make test       # build and run
 make coverage   # gcov; fails unless line coverage of SUT.cpp is 100%
 ```
 g++(C++17), make, gcov가 필요합니다. CppDatasetUtil은
-`third_party/CppDatasetUtil`에 서브모듈로 들어 있습니다.
+`third_party/CppDatasetUtil`에 서브모듈로 들어 있으며 테스트에서만 사용합니다.
 
 ## 내부 호출의 동작
 
@@ -277,16 +274,16 @@ g++(C++17), make, gcov가 필요합니다. CppDatasetUtil은
 
 - **실제 메서드를 호출하는 테스트로 모든 경로를 지나가게 하세요.** 스텁은
   테스트에서 보이는 진입점만 바꿔 줍니다. SUT 내부의 분기는 실제 메서드를
-  다양한 입력으로 호출하여 커버합니다. 이 예에서는 `Calc`의 세 경로를 실제
-  `Calc`와 세 가지 `Dataset`으로, `Process`의 예외 분기를 실제 `Process`와
-  정수가 아닌 `x`로 지나갑니다.
+  다양한 입력으로 호출하여 커버합니다. 이 예에서는 `Calc`의 두 경로를 실제
+`Calc`와 음수가 아닌 값 / 음수 입력으로, `Process`의 예외 분기를 실제 `Process`와
+음수 `x`로 지나갑니다.
 - **측정 대상을 SUT만으로 하세요.** `--coverage`는 `SUT.cpp`의 컴파일과
   링크에만 붙입니다. 테스트 코드나 라이브러리를 포함하면 수치가 희석됩니다
   (`make coverage`는 `SUT.cpp`만 판정합니다).
 - **판정은 라인 커버리지로 하세요.** gcov의 분기 커버리지에는 컴파일러가
   생성한 예외 처리나 `std::string` 내부의 분기가 포함되어 있어 테스트로는 도달할
-  수 없습니다. 이 예에서 분기 커버리지는 68.75%이지만 `Dataset`의 분기는 모두
-  지나갔으며, `make coverage`는 참고용으로만 출력합니다.
+  수 없습니다. 이 예에서 분기 커버리지는 75.00%이지만 SUT의 분기는 모두
+지나갔으며, `make coverage`는 참고용으로만 출력합니다.
 - **`protected` / `private` 멤버를 직접 테스트하려면** `#include "SUT.h"` 앞에 `#define protected public` / `#define private public`을 두고 뒤에서 `#undef`합니다(표준·라이브러리 헤더를 먼저 인클루드한 뒤). `SUTStub.h`와 `SUTReal.cpp`가 이를 수행하므로 테스트는 `stub.Double(21)`과 `stub.Increment(41)`을 직접 호출합니다.
 
 ## 파일 구성
@@ -298,9 +295,10 @@ g++(C++17), make, gcov가 필요합니다. CppDatasetUtil은
 | `test/SUTStub.cpp` | 스텁의 메서드 본문(`SUTStub::Calc` / `Process`) |
 | `test/SUTReal.cpp` | `virtual`을 주입해 수정하지 않은 `SUT.cpp`를 컴파일 |
 | `test/test_sut.cpp` | 테스트 코드 |
+| `test/dataset/*.yaml` | 테스트 케이스(입력, 스텁 설정, 기대값). 파일당 1케이스 |
 | `Makefile` | 빌드와 커버리지 판정 |
-| `third_party/CppDatasetUtil` | 서브모듈 |
+| `third_party/CppDatasetUtil` | 서브모듈(테스트 전용) |
 
 ---
 
-문서 버전: 1.1.1
+문서 버전: 1.2.0

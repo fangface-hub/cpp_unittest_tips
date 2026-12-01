@@ -1,0 +1,4 @@
+# Real Calc throws on negative x.
+target: Calc
+x: -1
+throws: true

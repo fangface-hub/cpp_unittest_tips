@@ -1,0 +1,6 @@
+# Real Process; the Calc it calls internally is stubbed.
+target: Process
+x: 5
+stub:
+  Calc: 42
+expected: 43

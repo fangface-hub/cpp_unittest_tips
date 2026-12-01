@@ -1,0 +1,4 @@
+# Real Calc doubles x.
+target: Calc
+x: 5
+expected: 10
