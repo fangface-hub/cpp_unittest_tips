@@ -1,12 +1,16 @@
-// Compiles the real SUT.cpp against the stub header. The header ends with
-// "#define SUT SUTStub", which would turn SUT::Calc into SUTStub::Calc, so it
-// is undone here; the renaming is re-enabled so that SUT.cpp defines
-// SUT::CalcStub / SUT::ProcessStub. SUT.cpp itself is not modified.
+// Stub method bodies. useReal forwards to the real implementation, which is
+// compiled separately in SUTReal.cpp.
 #include "SUTStub.h"
 
+// The header ends with "#define SUT SUTStub"; this file needs the real name.
 #undef SUT
-#define Calc CalcStub
-#define Process ProcessStub
-#include "SUT.cpp"
-#undef Calc
-#undef Process
+
+int SUTStub::Calc(const Dataset& data) {
+  auto& c = configMap[Method::Calc];
+  return c.useReal ? SUT::Calc(data) : c.value.i;
+}
+
+int SUTStub::Process(const Dataset& data) {
+  auto& c = configMap[Method::Process];
+  return c.useReal ? SUT::Process(data) : c.value.i;
+}

@@ -8,4 +8,12 @@ class SUT {
   int Calc(const Dataset& data);
   // Calc(data) + 1; -1 if Calc throws. Calls Calc internally.
   int Process(const Dataset& data);
+
+ protected:
+  // 2 * v. Used by Calc.
+  int Double(int v);
+
+ private:
+  // v + 1. Used by Process.
+  int Increment(int v);
 };

@@ -41,7 +41,7 @@ int main() {
   stub.SetStubReturn(Method::Process, 100);
   CHECK(stub.Process(five) == 100);
 
-  // Real Process; its internal call reaches the real Calc (CalcStub).
+  // Real Process with real Calc inside.
   stub.SetUseReal(Method::Process, true);
   CHECK(stub.Process(five) == 11);
   CHECK(stub.Process(text) == -1);  // exception branch
@@ -50,7 +50,11 @@ int main() {
   stub.SetUseReal(Method::Calc, false);
   stub.SetStubReturn(Method::Calc, 42);
   CHECK(stub.Calc(five) == 42);
-  CHECK(stub.Process(five) == 11);  // still the real Calc inside Process
+  CHECK(stub.Process(five) == 43);  // Calc inside Process is stubbed too
+
+  // protected / private members are reachable because SUTStub.h exposes them.
+  CHECK(stub.Double(21) == 42);
+  CHECK(stub.Increment(41) == 42);
 
   std::cout << (g_failures ? "FAILED\n" : "OK\n");
   return g_failures ? 1 : 0;
