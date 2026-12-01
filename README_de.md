@@ -199,7 +199,9 @@ int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : "test/dataset";
   using Method = SUT::Method;
 
+  // Structured binding: path = file name, d = parsed contents of that file.
   for (const auto& [path, d] : Dataset::LoadDirectory(dir)) {
+    // A fresh SUT per case so stub settings never leak between cases.
     SUT sut;
     // Everything is real unless the case stubs it.
     sut.SetUseReal(Method::Calc, true);
@@ -210,9 +212,14 @@ int main(int argc, char** argv) {
 
     const std::string target = Str(d, "target");
     const int x = Int(d, "x");
+    // Lambda that calls the method named by "target" with argument x.
+    // [&] captures sut, target and x by reference. It is a lambda so the
+    // same call can be run plainly or inside try/catch below.
     auto run = [&]() {
       if (target == "Calc") return sut.Calc(x);
       if (target == "Process") return sut.Process(x);
+      // Double / Increment are protected / private in production; the test
+      // build exposes them (see SUTStub.h).
       if (target == "Double") return sut.Double(x);  // protected
       return sut.Increment(x);                       // private
     };
@@ -220,6 +227,7 @@ int main(int argc, char** argv) {
     if (d.contains("throws")) {
       // CHECK that run() throws
     } else {
+      // Normal case: compare the return value with "expected".
       CHECK(path, run() == Int(d, "expected"));
     }
   }
@@ -303,4 +311,4 @@ Zweig des SUT abgedeckt ist; `make coverage` gibt sie nur zur Information
 
 ---
 
-Dokumentversion: 1.2.0
+Dokumentversion: 1.2.1
