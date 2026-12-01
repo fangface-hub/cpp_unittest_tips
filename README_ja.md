@@ -193,6 +193,7 @@ int SUTStub::Process(const Dataset& data) {
 
 - **`virtual` の差し込み**: `#include "SUT.h"` を `#define Calc virtual Calc` / `#define Process virtual Process` で挟み、テストビルドでだけ SUT のメソッドを仮想関数にします。影響させたくない標準ヘッダやライブラリのヘッダは、これらのマクロの**前**にインクルードします。キーワードのようなマクロは規格上は未規定ですが、g++/clang++ では実用上動作します。
 - **本物の SUT も同じ方法でコンパイル**: 実ビルドは `SUTStub.h` を一切使いません。`test/SUTReal.cpp` が `SUT.h` を読むときに同じマクロを適用し、そのあと無修正の `SUT.cpp` をインクルードします。`Process` 内の `Calc(data)` は仮想呼び出しになるため、**SUT 内部の自己呼び出しも `SUTStub` に届き、スタブ化できます**。
+- **`SUTReal.cpp` を `SUTStub.cpp` と分ける理由**: `--coverage` を付けて `gcov` に渡すのは `SUTReal.o` だけなので、カバレッジの対象が SUT だけになります。両者を統合する(`SUTStub.cpp` で `SUT.cpp` をインクルードする)と、スタブ本体がレポートに混ざります。`--coverage` を外せば、今度は SUT のカバレッジが取れなくなります。
 - **スタブクラス**: `SUTStub` は `SUT` を継承して `Calc` / `Process` をオーバーライドします(本体は `SUTStub.cpp`)。`useReal` が真なら修飾呼び出し `SUT::Calc(data)`(非仮想なので再帰しない)で本物を呼び、偽なら設定済みのスタブ値を返します。
 - **戻り値の型**: 増やすときは `StubValue`(union)にメンバーを、`StubTag` に値を足します。メソッドごとに戻り値型が違っても、`configMap` 1 つで管理できます。
 - ヘッダ末尾の **`#define SUT SUTStub`** により、テストコードは `SUT sut;` と書くだけで実体がスタブになります。`SUTStub.cpp` は `#undef SUT` でこれを解除し、本物のクラス名を使います。

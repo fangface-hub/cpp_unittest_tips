@@ -204,6 +204,10 @@ int SUTStub::Process(const Dataset& data) {
   `SUT.h` and then includes the unmodified `SUT.cpp`. The `Calc(data)` call
   inside `Process` is now a virtual call, so **the SUT's self-calls reach
   `SUTStub` and can be stubbed**.
+- **Why `SUTReal.cpp` is separate from `SUTStub.cpp`.** Only `SUTReal.o` is
+  built with `--coverage` and passed to `gcov`, so coverage covers just the
+  SUT. Merging them (`#include "SUT.cpp"` in `SUTStub.cpp`) would mix the stub
+  bodies into the report, or lose SUT coverage if `--coverage` were dropped.
 - **Stub class.** `SUTStub` derives from `SUT` and overrides `Calc` /
   `Process` (bodies in `SUTStub.cpp`). If `useReal` is true it calls the real
   code with a qualified call, `SUT::Calc(data)` (non-virtual, so no
