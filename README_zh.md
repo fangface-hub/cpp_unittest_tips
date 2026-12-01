@@ -300,4 +300,4 @@ make coverage   # gcov; fails unless line coverage of SUT.cpp is 100%
 
 ---
 
-文档版本: 1.1.0
+文档版本: 1.1.1
