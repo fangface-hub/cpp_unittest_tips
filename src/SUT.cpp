@@ -2,20 +2,16 @@
 
 #include <stdexcept>
 
-int SUT::Calc(const Dataset& data) {
-  if (!data.contains("x")) {
-    return 0;
+int SUT::Calc(int x) {
+  if (x < 0) {
+    throw std::invalid_argument("x must not be negative");
   }
-  const auto* x = cppdatasetutil::get_if<std::int64_t>(&data["x"].value());
-  if (!x) {
-    throw std::invalid_argument("x must be an integer");
-  }
-  return Double(static_cast<int>(*x));
+  return Double(x);
 }
 
-int SUT::Process(const Dataset& data) {
+int SUT::Process(int x) {
   try {
-    return Increment(Calc(data));  // internal call
+    return Increment(Calc(x));  // internal call
   } catch (const std::invalid_argument&) {
     return -1;
   }

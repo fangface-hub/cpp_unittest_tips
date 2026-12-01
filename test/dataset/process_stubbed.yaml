@@ -1,0 +1,6 @@
+# Stubbed Process.
+target: Process
+x: 5
+stub:
+  Process: 100
+expected: 100

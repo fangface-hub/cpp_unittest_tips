@@ -5,12 +5,12 @@
 // The header ends with "#define SUT SUTStub"; this file needs the real name.
 #undef SUT
 
-int SUTStub::Calc(const Dataset& data) {
+int SUTStub::Calc(int x) {
   auto& c = configMap[Method::Calc];
-  return c.useReal ? SUT::Calc(data) : c.value.i;
+  return c.useReal ? SUT::Calc(x) : c.value.i;
 }
 
-int SUTStub::Process(const Dataset& data) {
+int SUTStub::Process(int x) {
   auto& c = configMap[Method::Process];
-  return c.useReal ? SUT::Process(data) : c.value.i;
+  return c.useReal ? SUT::Process(x) : c.value.i;
 }

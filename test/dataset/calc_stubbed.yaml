@@ -1,0 +1,6 @@
+# Stubbed Calc is used when called from the test.
+target: Calc
+x: 5
+stub:
+  Calc: 42
+expected: 42

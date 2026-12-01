@@ -1,0 +1,4 @@
+# private member, reachable through SUTStub.h.
+target: Increment
+x: 41
+expected: 42

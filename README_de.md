@@ -3,8 +3,8 @@
 # Techniken für den Entwurf von C++-Stubs
 
 Know-how zum Stub-Entwurf, um in C++ eine Unit-Test-Abdeckung von 100 % zu erreichen.
-Dieses Repository ist ein konkretes Beispiel der Technik, angewandt auf ein SUT,
-das [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil) verwendet.
+Dieses Repository ist ein konkretes Beispiel der Technik, angewandt auf ein SUT.
+Die Tests erzeugen ihre Eingaben mit [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil); das SUT selbst hängt nicht davon ab.
 
 - Keine Änderungen am zu testenden Code (SUT)
 - `virtual` und `private`/`protected` werden nur im Test-Build behandelt; die SUT-Quellen bleiben unberührt
@@ -17,15 +17,13 @@ das [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil) verwendet.
 
 ```cpp
 #pragma once
-#include "cppdatasetutil.h"
 
 class SUT {
  public:
-  // 2 * data["x"]; 0 if "x" is absent. Throws std::invalid_argument if "x" is
-  // not an integer.
-  int Calc(const Dataset& data);
-  // Calc(data) + 1; -1 if Calc throws. Calls Calc internally.
-  int Process(const Dataset& data);
+  // 2 * x. Throws std::invalid_argument if x is negative.
+  int Calc(int x);
+  // Calc(x) + 1; -1 if Calc throws. Calls Calc internally.
+  int Process(int x);
 
  protected:
   // 2 * v. Used by Calc.
@@ -44,20 +42,16 @@ class SUT {
 
 #include <stdexcept>
 
-int SUT::Calc(const Dataset& data) {
-  if (!data.contains("x")) {
-    return 0;
+int SUT::Calc(int x) {
+  if (x < 0) {
+    throw std::invalid_argument("x must not be negative");
   }
-  const auto* x = cppdatasetutil::get_if<std::int64_t>(&data["x"].value());
-  if (!x) {
-    throw std::invalid_argument("x must be an integer");
-  }
-  return Double(static_cast<int>(*x));
+  return Double(x);
 }
 
-int SUT::Process(const Dataset& data) {
+int SUT::Process(int x) {
   try {
-    return Increment(Calc(data));  // internal call
+    return Increment(Calc(x));  // internal call
   } catch (const std::invalid_argument&) {
     return -1;
   }
@@ -67,7 +61,7 @@ int SUT::Double(int v) { return v * 2; }
 
 int SUT::Increment(int v) { return v + 1; }
 ```
-`Calc` hat drei Pfade (Schlüssel fehlt / Ganzzahl / keine Ganzzahl) und `Process`
+`Calc` hat zwei Pfade (normal / negative Eingabe) und `Process`
 zwei (normal / Ausnahme). `Process` ruft intern `Calc` auf.
 
 ## Test-Stub
@@ -95,10 +89,9 @@ zwei (normal / Ausnahme). `Process` ruft intern `Calc` auf.
 #include <stdexcept>
 
 // Include everything that must not see the macros BEFORE the macros below.
-#include "cppdatasetutil.h"
 
 // Make the SUT's methods virtual (test build only) so that calls inside the
-// SUT, such as Calc(data) in Process, dispatch to SUTStub and can be stubbed.
+// SUT, such as Calc(x) in Process, dispatch to SUTStub and can be stubbed.
 #define Calc virtual Calc
 #define Process virtual Process
 // Expose protected / private members so the test (and SUTStub) can reach them.
@@ -143,8 +136,8 @@ class SUTStub : public SUT {
     configMap[m].tag = StubTag::Int;
   }
 
-  int Calc(const Dataset& data) override;
-  int Process(const Dataset& data) override;
+  int Calc(int x) override;
+  int Process(int x) override;
 };
 
 // From here on, "SUT" means the stub.
@@ -161,14 +154,14 @@ class SUTStub : public SUT {
 // The header ends with "#define SUT SUTStub"; this file needs the real name.
 #undef SUT
 
-int SUTStub::Calc(const Dataset& data) {
+int SUTStub::Calc(int x) {
   auto& c = configMap[Method::Calc];
-  return c.useReal ? SUT::Calc(data) : c.value.i;
+  return c.useReal ? SUT::Calc(x) : c.value.i;
 }
 
-int SUTStub::Process(const Dataset& data) {
+int SUTStub::Process(int x) {
   auto& c = configMap[Method::Process];
-  return c.useReal ? SUT::Process(data) : c.value.i;
+  return c.useReal ? SUT::Process(x) : c.value.i;
 }
 ```
 
@@ -178,7 +171,6 @@ int SUTStub::Process(const Dataset& data) {
 // Compiles the unmodified src/SUT.cpp. SUT.h is read with "virtual" injected
 // (same as SUTStub.h) so SUT's internal calls go through SUTStub. Only this
 // object is instrumented.
-#include "cppdatasetutil.h"
 #define Calc virtual Calc
 #define Process virtual Process
 // Expose protected / private members so the test (and SUTStub) can reach them.
@@ -193,8 +185,8 @@ int SUTStub::Process(const Dataset& data) {
 ```
 
 - **`virtual` einschleusen.** `#define Calc virtual Calc` / `#define Process virtual Process` um `#include "SUT.h"` machen die Methoden des SUT nur im Test-Build virtuell. Header, die nicht betroffen sein dürfen (Standard- und Bibliotheks-Header), werden **vor** diesen Makros eingebunden. Schlüsselwort-ähnliche Makros sind formal unspezifiziert; mit g++/clang++ funktioniert es in der Praxis.
-- **Das echte SUT genauso kompilieren.** Der Produktions-Build nutzt `SUTStub.h` nie. `test/SUTReal.cpp` wendet beim Lesen von `SUT.h` dieselben Makros an und bindet dann das unveränderte `SUT.cpp` ein. Der Aufruf `Calc(data)` in `Process` ist nun ein virtueller Aufruf, **die Selbstaufrufe des SUT erreichen also `SUTStub` und können gestubbt werden**.
-- **Stub-Klasse.** `SUTStub` erbt von `SUT` und überschreibt `Calc` / `Process` (Rümpfe in `SUTStub.cpp`). Ist `useReal` wahr, ruft sie den echten Code mit qualifiziertem Aufruf `SUT::Calc(data)` auf (nicht virtuell, keine Rekursion); sonst liefert sie den konfigurierten Stub-Wert.
+- **Das echte SUT genauso kompilieren.** Der Produktions-Build nutzt `SUTStub.h` nie. `test/SUTReal.cpp` wendet beim Lesen von `SUT.h` dieselben Makros an und bindet dann das unveränderte `SUT.cpp` ein. Der Aufruf `Calc(x)` in `Process` ist nun ein virtueller Aufruf, **die Selbstaufrufe des SUT erreichen also `SUTStub` und können gestubbt werden**.
+- **Stub-Klasse.** `SUTStub` erbt von `SUT` und überschreibt `Calc` / `Process` (Rümpfe in `SUTStub.cpp`). Ist `useReal` wahr, ruft sie den echten Code mit qualifiziertem Aufruf `SUT::Calc(x)` auf (nicht virtuell, keine Rekursion); sonst liefert sie den konfigurierten Stub-Wert.
 - **Rückgabetypen.** Für weitere Typen ein Mitglied zu `StubValue` (der Union) und einen Wert zu `StubTag` hinzufügen. Eine `configMap` verwaltet Methoden mit unterschiedlichen Rückgabetypen.
 - **`#define SUT SUTStub`** am Ende des Headers sorgt dafür, dass der Testcode nur `SUT sut;` schreibt und den Stub erhält. `SUTStub.cpp` hebt es mit `#undef SUT` auf, um die echte Klasse zu benennen.
 
@@ -203,41 +195,45 @@ int SUTStub::Process(const Dataset& data) {
 **test/test_sut.cpp** (Auszug; er enthält kein `#include "SUTStub.h"`)
 
 ```cpp
-int main() {
-  SUT stub;
+int main(int argc, char** argv) {
+  const std::string dir = argc > 1 ? argv[1] : "test/dataset";
   using Method = SUT::Method;
 
-  Dataset empty;                // Calc: "x" absent
-  Dataset five;
-  five["x"] = 5;                // Calc: integer
-  Dataset text;
-  text["x"] = "five";           // Calc: not an integer
+  for (const auto& [path, d] : Dataset::LoadDirectory(dir)) {
+    SUT sut;
+    // Everything is real unless the case stubs it.
+    sut.SetUseReal(Method::Calc, true);
+    sut.SetUseReal(Method::Process, true);
+    if (d.contains("stub")) {
+      // ... SetUseReal(m, false) and SetStubReturn(m, ...) per stubbed method
+    }
 
-  // Real Calc covers all three paths.
-  stub.SetUseReal(Method::Calc, true);
-  CHECK(stub.Calc(empty) == 0);
-  CHECK(stub.Calc(five) == 10);
-  CHECK_THROWS(stub.Calc(text));
+    const std::string target = Str(d, "target");
+    const int x = Int(d, "x");
+    auto run = [&]() {
+      if (target == "Calc") return sut.Calc(x);
+      if (target == "Process") return sut.Process(x);
+      if (target == "Double") return sut.Double(x);  // protected
+      return sut.Increment(x);                       // private
+    };
 
-  // Stubbed Process.
-  stub.SetStubReturn(Method::Process, 100);
-  CHECK(stub.Process(five) == 100);
-
-  // Echtes Process mit echtem Calc darin.
-  stub.SetUseReal(Method::Process, true);
-  CHECK(stub.Process(five) == 11);
-  CHECK(stub.Process(text) == -1);  // exception branch
-
-  // Stubbed Calc is used when called from the test.
-  stub.SetUseReal(Method::Calc, false);
-  stub.SetStubReturn(Method::Calc, 42);
-  CHECK(stub.Calc(five) == 42);
-  CHECK(stub.Process(five) == 43);  // Calc in Process ist ebenfalls gestubbt
-
-  // protected / private members are reachable because SUTStub.h exposes them.
-  CHECK(stub.Double(21) == 42);
-  CHECK(stub.Increment(41) == 42);
+    if (d.contains("throws")) {
+      // CHECK that run() throws
+    } else {
+      CHECK(path, run() == Int(d, "expected"));
+    }
+  }
 }
+```
+
+Each file in `test/dataset` is one case, for example `process_calc_stubbed.yaml`:
+
+```yaml
+target: Process
+x: 5
+stub:
+  Calc: 42
+expected: 43
 ```
 ## Build
 
@@ -258,8 +254,8 @@ git submodule update --init
 make test       # build and run
 make coverage   # gcov; fails unless line coverage of SUT.cpp is 100%
 ```
-Benötigt werden g++ (C++17), make und gcov. CppDatasetUtil liegt als Submodul
-in `third_party/CppDatasetUtil`.
+Benötigt werden g++ (C++17), make und gcov. CppDatasetUtil (Submodul in
+`third_party/CppDatasetUtil`) wird nur von den Tests verwendet.
 
 ## Verhalten interner Aufrufe
 
@@ -279,16 +275,16 @@ in `third_party/CppDatasetUtil`.
 - **Decken Sie jeden Pfad mit Tests ab, die die echte Methode aufrufen.** Ein
   Stub ersetzt nur den Einstiegspunkt, den der Test sieht. Die internen Zweige
   des SUT decken Sie ab, indem Sie die echte Methode mit unterschiedlichen
-  Eingaben aufrufen. Hier werden die drei Pfade von `Calc` mit drei `Dataset`s
-  und echtem `Calc` abgedeckt, der Ausnahmezweig von `Process` mit echtem
-  `Process` und einem nicht ganzzahligen `x`.
+  Eingaben aufrufen. Hier werden die zwei Pfade von `Calc` mit echtem `Calc`
+und nicht negativer / negativer Eingabe abgedeckt, der Ausnahmezweig von `Process` mit echtem
+`Process` und einem negativen `x`.
 - **Messen Sie nur das SUT.** Fügen Sie `--coverage` nur beim Kompilieren von
   `SUT.cpp` und beim Linken hinzu. Testcode oder Bibliothek verwässern die Zahl
   (`make coverage` beurteilt nur `SUT.cpp`).
 - **Bewerten Sie die Zeilenabdeckung.** Die Zweigabdeckung von gcov enthält vom
   Compiler erzeugte Ausnahme- und `std::string`-Interna, die Tests nicht
-  erreichen können. Hier beträgt die Zweigabdeckung 68,75 %, obwohl jeder
-  `Dataset`-Zweig abgedeckt ist; `make coverage` gibt sie nur zur Information
+  erreichen können. Hier beträgt die Zweigabdeckung 75,00 %, obwohl jeder
+Zweig des SUT abgedeckt ist; `make coverage` gibt sie nur zur Information
   aus.
 - **Um `protected`-/`private`-Member direkt zu testen**, definieren Sie vor `#include "SUT.h"` `#define protected public` / `#define private public` und heben Sie sie danach mit `#undef` auf (nachdem Standard- und Bibliotheks-Header eingebunden wurden). `SUTStub.h` und `SUTReal.cpp` tun das, sodass der Test `stub.Double(21)` und `stub.Increment(41)` direkt aufruft.
 
@@ -301,9 +297,10 @@ in `third_party/CppDatasetUtil`.
 | `test/SUTStub.cpp` | Methodenrümpfe des Stubs (`SUTStub::Calc` / `Process`) |
 | `test/SUTReal.cpp` | Kompiliert das unveränderte `SUT.cpp` mit eingeschleustem `virtual` |
 | `test/test_sut.cpp` | Testcode |
+| `test/dataset/*.yaml` | Testfälle (Eingabe, Stubs, erwartetes Ergebnis), einer pro Datei |
 | `Makefile` | Build und Abdeckungsprüfung |
-| `third_party/CppDatasetUtil` | Submodul |
+| `third_party/CppDatasetUtil` | Submodul (nur für Tests) |
 
 ---
 
-Dokumentversion: 1.1.1
+Dokumentversion: 1.2.0

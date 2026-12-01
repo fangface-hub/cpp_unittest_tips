@@ -4,7 +4,9 @@ DATASET_DIR ?= third_party/CppDatasetUtil
 DATASET_LIB := $(DATASET_DIR)/build/libcppdatasetutil.a
 BUILD := build
 
-CPPFLAGS += -Isrc -Itest -I$(DATASET_DIR)/Include
+CPPFLAGS += -Isrc -Itest
+# CppDatasetUtil is used by the test only, never by src/.
+TEST_CPPFLAGS := -I$(DATASET_DIR)/Include
 CXXFLAGS ?= -O0 -g -Wall -Wextra
 
 # SUTReal.o (the real SUT.cpp, renamed) is the only instrumented object, so
@@ -25,14 +27,14 @@ $(DATASET_LIB):
 $(BUILD):
 	mkdir -p $@
 
-$(SUT_OBJ): test/SUTReal.cpp src/SUT.cpp src/SUT.h | $(BUILD) $(DATASET_LIB)
+$(SUT_OBJ): test/SUTReal.cpp src/SUT.cpp src/SUT.h | $(BUILD)
 	$(CXX) -std=$(CXXSTD) $(CPPFLAGS) $(CXXFLAGS) --coverage -c $< -o $@
 
-$(STUB_OBJ): test/SUTStub.cpp src/SUT.h test/SUTStub.h | $(BUILD) $(DATASET_LIB)
+$(STUB_OBJ): test/SUTStub.cpp src/SUT.h test/SUTStub.h | $(BUILD)
 	$(CXX) -std=$(CXXSTD) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 $(TEST_OBJ): test/test_sut.cpp test/SUTStub.h | $(BUILD) $(DATASET_LIB)
-	$(CXX) -std=$(CXXSTD) $(CPPFLAGS) $(CXXFLAGS) \
+	$(CXX) -std=$(CXXSTD) $(CPPFLAGS) $(TEST_CPPFLAGS) $(CXXFLAGS) \
 		--include SUTStub.h -c $< -o $@
 
 $(TEST_BIN): $(TEST_OBJ) $(STUB_OBJ) $(SUT_OBJ) $(DATASET_LIB)
