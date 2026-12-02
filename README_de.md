@@ -5,6 +5,7 @@
 Know-how zum Stub-Entwurf, um in C++ eine Unit-Test-Abdeckung von 100 % zu erreichen.
 Dieses Repository ist ein konkretes Beispiel der Technik, angewandt auf ein SUT.
 Die Tests erzeugen ihre Eingaben mit [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil); das SUT selbst hängt nicht davon ab.
+Stubs für diese Technik lassen sich mit [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater) (auf Clang LibTooling basierend) automatisch erzeugen.
 
 - Keine Änderungen am zu testenden Code (SUT)
 - `virtual` und `private`/`protected` werden nur im Test-Build behandelt; die SUT-Quellen bleiben unberührt
