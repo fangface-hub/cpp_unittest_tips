@@ -5,6 +5,7 @@ English | [日本語](README_ja.md) | [Deutsch](README_de.md) | [Français](READ
 Know-how on stub design for reaching 100% unit-test coverage in C++.
 This repository is a concrete example of the technique, applied to a SUT.
 The tests build their inputs with [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil); the SUT itself does not depend on it.
+Stubs for this technique can be generated automatically with [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater) (Clang LibTooling based).
 
 - No changes to the code under test (SUT)
 - `virtual` and `private`/`protected` are handled by the test build only; SUT sources are untouched
@@ -334,4 +335,4 @@ branch of `Process` with real `Process` and a negative `x`.
 
 ---
 
-Document version: 1.2.1
+Document version: 1.3.0

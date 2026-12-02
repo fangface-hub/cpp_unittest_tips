@@ -5,6 +5,7 @@
 C++에서 단위 테스트 커버리지 100%를 달성하기 위한 스텁 설계 노하우입니다.
 이 저장소는 SUT에 이 기법을 적용한 구체적인 예입니다.
 테스트는 [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil)로 입력을 만들며, SUT 자체는 이에 의존하지 않습니다.
+이 기법의 스텁은 [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater)(Clang LibTooling 기반)로 자동 생성할 수 있습니다.
 
 - 테스트 대상 코드(SUT)를 전혀 수정하지 않음
 - `virtual`과 `private` / `protected`는 테스트 빌드에서만 처리하며 SUT 소스는 수정하지 않음
@@ -309,4 +310,4 @@ g++(C++17), make, gcov가 필요합니다. CppDatasetUtil은
 
 ---
 
-문서 버전: 1.2.1
+문서 버전: 1.3.0

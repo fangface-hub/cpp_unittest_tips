@@ -5,6 +5,7 @@
 在 C++ 中让单元测试覆盖率达到 100% 的桩设计经验。
 本仓库是该技巧的具体示例，应用于一个 SUT。
 测试使用 [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil) 构造输入，SUT 本身不依赖它。
+该技巧的桩可以用 [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater)（基于 Clang LibTooling）自动生成。
 
 - 完全不修改被测代码（SUT）
 - `virtual` 以及 `private` / `protected` 仅在测试构建中处理，SUT 源码不变
@@ -306,4 +307,4 @@ SUT 的分支已全部覆盖；`make coverage` 仅将其作为参考输出。
 
 ---
 
-文档版本: 1.2.1
+文档版本: 1.3.0

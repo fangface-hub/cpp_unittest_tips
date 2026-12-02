@@ -5,6 +5,7 @@
 Savoir-faire de conception de stubs pour atteindre 100 % de couverture de tests unitaires en C++.
 Ce dépôt est un exemple concret de la technique, appliquée à un SUT.
 Les tests construisent leurs entrées avec [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil) ; le SUT lui-même n'en dépend pas.
+Les stubs de cette technique peuvent être générés automatiquement avec [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater) (basé sur Clang LibTooling).
 
 - Aucune modification du code testé (SUT)
 - `virtual` et `private`/`protected` ne sont gérés que dans le build de test ; les sources du SUT restent intactes
@@ -311,4 +312,4 @@ un `x` négatif.
 
 ---
 
-Version du document: 1.2.1
+Version du document: 1.3.0

@@ -5,6 +5,7 @@
 単体テストのカバレッジを 100% にするためのスタブ設計のノウハウです。
 このリポジトリは、そのテクニックを SUT に適用した具体例です。
 テストは [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil) で入力を作りますが、SUT 自体はこれに依存しません。
+このテクニックのスタブは [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater)(Clang LibTooling ベース)で自動生成できます。
 
 - テスト対象(SUT)のコードを一切変更しない
 - `virtual` や `private` / `protected` はテストビルドでだけ扱い、SUT のソースは変更しない
@@ -304,4 +305,4 @@ g++(C++17)、make、gcov が必要です。CppDatasetUtil は `third_party/CppDa
 
 ---
 
-文書バージョン: 1.2.1
+文書バージョン: 1.3.0
