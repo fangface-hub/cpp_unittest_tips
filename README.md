@@ -335,4 +335,4 @@ branch of `Process` with real `Process` and a negative `x`.
 
 ---
 
-Document version: 1.2.1
+Document version: 1.3.0

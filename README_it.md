@@ -311,4 +311,4 @@ sebbene ogni ramo del SUT sia coperto; `make coverage` la stampa solo a
 
 ---
 
-Versione del documento: 1.2.1
+Versione del documento: 1.3.0

@@ -312,4 +312,4 @@ Zweig des SUT abgedeckt ist; `make coverage` gibt sie nur zur Information
 
 ---
 
-Dokumentversion: 1.2.1
+Dokumentversion: 1.3.0

@@ -312,4 +312,4 @@ un `x` négatif.
 
 ---
 
-Version du document: 1.2.1
+Version du document: 1.3.0
