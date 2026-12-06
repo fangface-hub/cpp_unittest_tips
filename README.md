@@ -12,6 +12,10 @@ Stubs for this technique can be generated automatically with [CppStubGenerater](
 - Test code only ever writes the name `SUT`; only the stub knows the real class
 - Each method can be switched individually between real and stubbed
 
+## How it works
+
+SUT means **System Under Test**: the class whose behavior is being tested. Usually, a call from one method to another method on the same object cannot be replaced by a conventional mock. This technique injects `virtual` into selected SUT methods only in the test build. An internal call such as `Process()` → `Calc()` then dispatches to `SUTStub::Calc()`, where the test can choose the real implementation or a configured stub value. For example, a real `Process()` with `Calc()` stubbed to return `42` returns `43`.
+
 ## Code under test
 
 **src/SUT.h**
@@ -335,4 +339,4 @@ branch of `Process` with real `Process` and a negative `x`.
 
 ---
 
-Document version: 1.3.0
+Document version: 1.4.0

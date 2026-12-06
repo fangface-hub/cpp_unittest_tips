@@ -12,6 +12,14 @@
 - テストコードは `SUT` という名前だけを書く。実クラスを知っているのはスタブだけ
 - メソッドごとに「本物」と「スタブ」を切り替えられる
 
+## SUTとは
+
+SUT は **System Under Test** の略で、テスト対象を意味します。この例では、テスト対象クラスの名前を `SUT` としています。
+
+## 解決したい問題と仕組み
+
+通常の Mock では、同じオブジェクト内のメソッド呼び出しを差し替えるのは困難です。そこでテストビルド時だけ対象メソッドに `virtual` を差し込みます。すると `Process()` 内の `Calc()` 呼び出しが `SUTStub::Calc()` にディスパッチされ、本物の実装かスタブ値を選べます。たとえば `Process()` を本物、`Calc()` を `42` のスタブにすると、結果は `43` になります。本番の SUT ソースは変更しません。
+
 ## テスト対象
 
 **src/SUT.h**
@@ -21,17 +29,17 @@
 
 class SUT {
  public:
-  // 2 * x. Throws std::invalid_argument if x is negative.
+  // 2 * xを返す。xが負の場合、std::invalid_argumentを送出する。
   int Calc(int x);
-  // Calc(x) + 1; -1 if Calc throws. Calls Calc internally.
+  // Calc(x) + 1を返す。Calcが例外を送出した場合は-1。内部でCalcを呼び出す。
   int Process(int x);
 
  protected:
-  // 2 * v. Used by Calc.
+  // 2 * vを返す。Calcから呼び出される。
   int Double(int v);
 
  private:
-  // v + 1. Used by Process.
+  // v + 1を返す。Processから呼び出される。
   int Increment(int v);
 };
 ```
@@ -52,7 +60,7 @@ int SUT::Calc(int x) {
 
 int SUT::Process(int x) {
   try {
-    return Increment(Calc(x));  // internal call
+    return Increment(Calc(x));  // 内部呼び出し
   } catch (const std::invalid_argument&) {
     return -1;
   }
@@ -73,32 +81,32 @@ int SUT::Increment(int v) { return v + 1; }
 
 ```cpp
 #pragma once
-// Declaration of the SUT stub, compiled into the test with --include SUTStub.h.
-// The production build never uses this header.
+// SUTスタブの宣言。--include SUTStub.h でテストに強制インクルードする。
+// 本番ビルドではこのヘッダを使用しない。
 //
-//  - SUT.h is read with "virtual" injected into Calc / Process, so SUT's
-//    internal calls (Calc inside Process) dispatch to SUTStub and can be
-//    stubbed. test/SUTReal.cpp compiles the unmodified SUT.cpp the same way.
-//  - SUTStub overrides them; with useReal it calls SUT::Calc (qualified, so
-//    non-virtual) which is the real code.
-//  - Stub method bodies live in test/SUTStub.cpp.
-//  - SUTStub derives from SUT and defines the original names.
-//  - The final #define turns "SUT" into SUTStub, so the test only ever writes
-//    "SUT" and SUTStub is the only code that knows the real class.
+// - SUT.h の Calc / Process に virtual を差し込むため、Process 内の Calc
+//   などSUT内部の呼び出しが SUTStub にディスパッチされ、スタブ化できる。
+//   test/SUTReal.cpp も同じ方法で、変更していない SUT.cpp をコンパイルする。
+// - SUTStub はこれらのメソッドをオーバーライドする。useReal の場合は
+//   SUT::Calc のようにクラス名を指定して、本物の実装を非仮想呼び出しする。
+// - スタブメソッドの本体は test/SUTStub.cpp に記述する。
+// - SUTStub は SUT を継承し、元のメソッド名を定義する。
+// - 最後の #define で SUT を SUTStub に置き換えるため、テストコードは
+//   常に SUT と書くだけでよく、実クラスを知る必要がない。
 #include <cstdint>
 #include <map>
 #include <stdexcept>
 
-// Include everything that must not see the macros BEFORE the macros below.
+// 下記マクロの影響を受けてはいけないヘッダは、マクロより前にインクルードする。
 
-// Make the SUT's methods virtual (test build only) so that calls inside the
-// SUT, such as Calc(x) in Process, dispatch to SUTStub and can be stubbed.
+// テストビルド時だけSUTのメソッドをvirtualにし、Process内のCalc(x)など
+// SUT内部の呼び出しがSUTStubにディスパッチされるようにする。
 #define Calc virtual Calc
 #define Process virtual Process
-// Expose protected / private members so the test (and SUTStub) can reach them.
+// テストコードとSUTStubからprotected / privateメンバにアクセスできるようにする。
 #define protected public
 #define private public
-// Drop a leftover "#define SUT SUTStub" if this header is seen again.
+// このヘッダが再度読み込まれた場合に備え、既存の "#define SUT SUTStub" を解除する。
 #ifdef SUT
 #undef SUT
 #endif
@@ -113,7 +121,7 @@ class SUTStub : public SUT {
  public:
   enum class Method { Calc, Process };
 
-  // One slot per return type; add members (and StubTag values) as needed.
+  // 戻り値型ごとの格納領域。型を増やす場合はメンバとStubTagも追加する。
   union StubValue {
     int i;
     StubValue() {}
@@ -141,18 +149,18 @@ class SUTStub : public SUT {
   int Process(int x) override;
 };
 
-// From here on, "SUT" means the stub.
+// ここから先の "SUT" はスタブを指す。
 #define SUT SUTStub
 ```
 
 **test/SUTStub.cpp**
 
 ```cpp
-// Stub method bodies. useReal forwards to the real implementation, which is
-// compiled separately in SUTReal.cpp.
+// スタブメソッドの本体。useReal の場合は、SUTReal.cpp で別にコンパイルした
+// 本物の実装へ処理を委譲する。
 #include "SUTStub.h"
 
-// The header ends with "#define SUT SUTStub"; this file needs the real name.
+// ヘッダ末尾で "#define SUT SUTStub" が定義されるため、このファイルでは実クラス名を使う。
 #undef SUT
 
 int SUTStub::Calc(int x) {
@@ -169,12 +177,12 @@ int SUTStub::Process(int x) {
 **test/SUTReal.cpp**
 
 ```cpp
-// Compiles the unmodified src/SUT.cpp. SUT.h is read with "virtual" injected
-// (same as SUTStub.h) so SUT's internal calls go through SUTStub. Only this
-// object is instrumented.
+// 変更していない src/SUT.cpp をコンパイルする。SUTStub.h と同じく SUT.h に
+// virtual を差し込むため、SUT内部の呼び出しは SUTStub を経由する。
+// カバレッジ計測するのはこのオブジェクトだけ。
 #define Calc virtual Calc
 #define Process virtual Process
-// Expose protected / private members so the test (and SUTStub) can reach them.
+// テストコードとSUTStubからprotected / privateメンバにアクセスできるようにする。
 #define protected public
 #define private public
 #include "SUT.h"
@@ -201,42 +209,42 @@ int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : "test/dataset";
   using Method = SUT::Method;
 
-  // Structured binding: path = file name, d = parsed contents of that file.
+  // 構造化束縛: pathはファイル名、dはそのファイルを解析したデータ。
   for (const auto& [path, d] : Dataset::LoadDirectory(dir)) {
-    // A fresh SUT per case so stub settings never leak between cases.
+    // ケース間でスタブ設定が混ざらないよう、ケースごとにSUTを作る。
     SUT sut;
-    // Everything is real unless the case stubs it.
+    // ケースでスタブを指定しない限り、すべて本物の実装を使う。
     sut.SetUseReal(Method::Calc, true);
     sut.SetUseReal(Method::Process, true);
     if (d.contains("stub")) {
-      // ... SetUseReal(m, false) and SetStubReturn(m, ...) per stubbed method
+      // ... スタブ化するメソッドごとに SetUseReal(m, false) と SetStubReturn(m, ...) を設定
     }
 
     const std::string target = Str(d, "target");
     const int x = Int(d, "x");
-    // Lambda that calls the method named by "target" with argument x.
-    // [&] captures sut, target and x by reference. It is a lambda so the
-    // same call can be run plainly or inside try/catch below.
+    // targetで指定されたメソッドを引数xで呼び出すラムダ。
+    // [&] は sut / target / x を参照キャプチャする。ラムダにすることで、
+    // 通常実行と下の try/catch 内の実行で同じ呼び出しを使える。
     auto run = [&]() {
       if (target == "Calc") return sut.Calc(x);
       if (target == "Process") return sut.Process(x);
-      // Double / Increment are protected / private in production; the test
-      // build exposes them (see SUTStub.h).
+      // Double / Increment は本番では protected / private だが、
+      // テストビルドではアクセス可能 (SUTStub.h を参照)。
       if (target == "Double") return sut.Double(x);  // protected
       return sut.Increment(x);                       // private
     };
 
     if (d.contains("throws")) {
-      // CHECK that run() throws
+      // run() が例外を送出することを CHECK する
     } else {
-      // Normal case: compare the return value with "expected".
+      // 通常ケース: 戻り値と "expected" の値を比較する。
       CHECK(path, run() == Int(d, "expected"));
     }
   }
 }
 ```
 
-Each file in `test/dataset` is one case, for example `process_calc_stubbed.yaml`:
+`test/dataset` 内の各ファイルが1つのテストケースです。例: `process_calc_stubbed.yaml`
 
 ```yaml
 target: Process
@@ -249,12 +257,12 @@ expected: 43
 ## ビルド
 
 ```makefile
-# SUT: SUTReal.cpp が virtual を差し込んで本物の SUT.cpp をコンパイルする。計測対象はこのオブジェクトだけ
+# SUT: SUTReal.cpp が virtual を差し込んで本物の SUT.cpp をコンパイルする。計測対象はこのオブジェクトだけ。
 $(CXX) -std=c++17 $(CPPFLAGS) --coverage -c test/SUTReal.cpp -o build/SUTReal.o
-# スタブのメソッド本体
+# スタブメソッドの本体
 $(CXX) -std=c++17 $(CPPFLAGS) -c test/SUTStub.cpp -o build/SUTStub.o
 
-# テスト: テスト自体とライブラリは計測しない
+# テスト: テストコードとライブラリは計測しない。
 $(CXX) -std=c++17 $(CPPFLAGS) --include SUTStub.h -c test/test_sut.cpp -o build/test_sut.o
 $(CXX) --coverage build/test_sut.o build/SUTStub.o build/SUTReal.o libcppdatasetutil.a -o build/test_sut
 ```
@@ -263,8 +271,8 @@ $(CXX) --coverage build/test_sut.o build/SUTStub.o build/SUTReal.o libcppdataset
 
 ```sh
 git submodule update --init
-make test       # build and run
-make coverage   # gcov; fails unless line coverage of SUT.cpp is 100%
+make test       # ビルドしてテストを実行
+make coverage   # gcovを実行。SUT.cppの行カバレッジが100%でない場合は失敗
 ```
 
 g++(C++17)、make、gcov が必要です。CppDatasetUtil は `third_party/CppDatasetUtil` にサブモジュールとして置いてあり、テストだけが使います。
@@ -305,4 +313,4 @@ g++(C++17)、make、gcov が必要です。CppDatasetUtil は `third_party/CppDa
 
 ---
 
-文書バージョン: 1.3.0
+文書バージョン: 1.4.0

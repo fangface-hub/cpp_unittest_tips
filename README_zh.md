@@ -12,6 +12,10 @@
 - 测试代码只写 `SUT` 这个名字，只有桩知道真正的类
 - 可以按方法逐个在真实实现和桩之间切换
 
+## 工作原理
+
+SUT 是 **System Under Test** 的缩写，指被测试的类。通常，传统 Mock 无法替换同一对象中一个方法对另一个方法的内部调用。因此，本技巧只在测试构建时为选定的 SUT 方法注入 `virtual`。这样，`Process()` 内部调用 `Calc()` 时会分派到 `SUTStub::Calc()`，测试可以选择真实实现或配置的桩值。例如，若 `Calc()` 的桩返回 `42`，真实的 `Process()` 将返回 `43`。生产环境中的 SUT 源码保持不变。
+
 ## 被测代码
 
 **src/SUT.h**
@@ -21,17 +25,18 @@
 
 class SUT {
  public:
-  // 2 * x. Throws std::invalid_argument if x is negative.
+  // 返回 2 * x。若 x 为负数，则抛出 std::invalid_argument。
   int Calc(int x);
-  // Calc(x) + 1; -1 if Calc throws. Calls Calc internally.
+  // 返回 Calc(x) + 1；若 Calc 抛出异常，则返回 -1。
+  // 内部会调用 Calc。
   int Process(int x);
 
  protected:
-  // 2 * v. Used by Calc.
+  // 返回 2 * v。由 Calc 调用。
   int Double(int v);
 
  private:
-  // v + 1. Used by Process.
+  // 返回 v + 1。由 Process 调用。
   int Increment(int v);
 };
 ```
@@ -52,7 +57,7 @@ int SUT::Calc(int x) {
 
 int SUT::Process(int x) {
   try {
-    return Increment(Calc(x));  // internal call
+    return Increment(Calc(x));  // 内部调用
   } catch (const std::invalid_argument&) {
     return -1;
   }
@@ -73,32 +78,32 @@ int SUT::Increment(int v) { return v + 1; }
 
 ```cpp
 #pragma once
-// Declaration of the SUT stub, compiled into the test with --include SUTStub.h.
-// The production build never uses this header.
+// SUT 桩类声明，通过 --include SUTStub.h 强制包含到测试中。
+// 生产构建不会使用此头文件。
 //
-//  - SUT.h is read with "virtual" injected into Calc / Process, so SUT's
-//    internal calls (Calc inside Process) dispatch to SUTStub and can be
-//    stubbed. test/SUTReal.cpp compiles the unmodified SUT.cpp the same way.
-//  - SUTStub overrides them; with useReal it calls SUT::Calc (qualified, so
-//    non-virtual) which is the real code.
-//  - Stub method bodies live in test/SUTStub.cpp.
-//  - SUTStub derives from SUT and defines the original names.
-//  - The final #define turns "SUT" into SUTStub, so the test only ever writes
-//    "SUT" and SUTStub is the only code that knows the real class.
+// - 读取 SUT.h 时为 Calc / Process 注入 virtual，使 SUT 内部调用（例如
+//   Process 中的 Calc）分派到 SUTStub，从而可以替换为桩。
+//   test/SUTReal.cpp 也用相同方式编译未修改的 SUT.cpp。
+// - SUTStub 重写这些方法；useReal 为真时，通过 SUT::Calc 这样的限定调用
+//   执行真实实现（非虚调用）。
+// - 桩方法的实现位于 test/SUTStub.cpp。
+// - SUTStub 继承 SUT，并定义原有的方法名。
+// - 末尾的 #define 将 SUT 替换为 SUTStub，因此测试始终只写 SUT，
+//   只有桩类需要知道真实类名。
 #include <cstdint>
 #include <map>
 #include <stdexcept>
 
-// Include everything that must not see the macros BEFORE the macros below.
+// 不应受下方宏影响的头文件，必须在宏定义之前包含。
 
-// Make the SUT's methods virtual (test build only) so that calls inside the
-// SUT, such as Calc(x) in Process, dispatch to SUTStub and can be stubbed.
+// 仅在测试构建中将 SUT 方法变为 virtual，使 Process 中的 Calc(x) 等内部
+// 调用分派到 SUTStub，从而可以使用桩。
 #define Calc virtual Calc
 #define Process virtual Process
-// Expose protected / private members so the test (and SUTStub) can reach them.
+// 将 protected / private 成员开放给测试代码和 SUTStub。
 #define protected public
 #define private public
-// Drop a leftover "#define SUT SUTStub" if this header is seen again.
+// 若再次包含此头文件，则先取消已有的 "#define SUT SUTStub"。
 #ifdef SUT
 #undef SUT
 #endif
@@ -113,7 +118,7 @@ class SUTStub : public SUT {
  public:
   enum class Method { Calc, Process };
 
-  // One slot per return type; add members (and StubTag values) as needed.
+  // 每种返回类型一个存储槽；需要时添加成员及对应的 StubTag 值。
   union StubValue {
     int i;
     StubValue() {}
@@ -141,18 +146,17 @@ class SUTStub : public SUT {
   int Process(int x) override;
 };
 
-// From here on, "SUT" means the stub.
+// 从此处开始，"SUT" 表示桩类。
 #define SUT SUTStub
 ```
 
 **test/SUTStub.cpp**
 
 ```cpp
-// Stub method bodies. useReal forwards to the real implementation, which is
-// compiled separately in SUTReal.cpp.
+// 桩方法实现。useReal 为真时，将调用转交给在 SUTReal.cpp 中单独编译的真实实现。
 #include "SUTStub.h"
 
-// The header ends with "#define SUT SUTStub"; this file needs the real name.
+// 头文件末尾定义了 "#define SUT SUTStub"；本文件需要使用真实类名。
 #undef SUT
 
 int SUTStub::Calc(int x) {
@@ -169,12 +173,11 @@ int SUTStub::Process(int x) {
 **test/SUTReal.cpp**
 
 ```cpp
-// Compiles the unmodified src/SUT.cpp. SUT.h is read with "virtual" injected
-// (same as SUTStub.h) so SUT's internal calls go through SUTStub. Only this
-// object is instrumented.
+// 编译未修改的 src/SUT.cpp。与 SUTStub.h 一样，在读取 SUT.h 时注入
+// virtual，使 SUT 内部调用经过 SUTStub。只有此目标文件进行覆盖率插桩。
 #define Calc virtual Calc
 #define Process virtual Process
-// Expose protected / private members so the test (and SUTStub) can reach them.
+// 将 protected / private 成员开放给测试代码和 SUTStub。
 #define protected public
 #define private public
 #include "SUT.h"
@@ -200,42 +203,42 @@ int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : "test/dataset";
   using Method = SUT::Method;
 
-  // Structured binding: path = file name, d = parsed contents of that file.
+  // 结构化绑定：path 是文件名，d 是解析后的文件内容。
   for (const auto& [path, d] : Dataset::LoadDirectory(dir)) {
-    // A fresh SUT per case so stub settings never leak between cases.
+    // 每个用例创建新的 SUT，避免桩配置在用例间相互影响。
     SUT sut;
-    // Everything is real unless the case stubs it.
+    // 默认调用真实实现，除非当前用例明确配置了桩。
     sut.SetUseReal(Method::Calc, true);
     sut.SetUseReal(Method::Process, true);
     if (d.contains("stub")) {
-      // ... SetUseReal(m, false) and SetStubReturn(m, ...) per stubbed method
+      // ... 对每个桩方法设置 SetUseReal(m, false) 和 SetStubReturn(m, ...)
     }
 
     const std::string target = Str(d, "target");
     const int x = Int(d, "x");
-    // Lambda that calls the method named by "target" with argument x.
-    // [&] captures sut, target and x by reference. It is a lambda so the
-    // same call can be run plainly or inside try/catch below.
+    // 使用参数 x 调用 "target" 指定的方法。
+    // [&] 按引用捕获 sut、target 和 x。用 lambda 可以在普通执行和下方
+    // try/catch 中复用同一段调用代码。
     auto run = [&]() {
       if (target == "Calc") return sut.Calc(x);
       if (target == "Process") return sut.Process(x);
-      // Double / Increment are protected / private in production; the test
-      // build exposes them (see SUTStub.h).
+      // Double / Increment 在生产代码中为 protected / private；测试构建中
+      // 会开放访问权限（参见 SUTStub.h）。
       if (target == "Double") return sut.Double(x);  // protected
       return sut.Increment(x);                       // private
     };
 
     if (d.contains("throws")) {
-      // CHECK that run() throws
+      // 使用 CHECK 验证 run() 会抛出异常。
     } else {
-      // Normal case: compare the return value with "expected".
+      // 普通用例：将返回值与 "expected" 比较。
       CHECK(path, run() == Int(d, "expected"));
     }
   }
 }
 ```
 
-Each file in `test/dataset` is one case, for example `process_calc_stubbed.yaml`:
+`test/dataset` 中的每个文件对应一个测试用例，例如 `process_calc_stubbed.yaml`：
 
 ```yaml
 target: Process
@@ -247,12 +250,12 @@ expected: 43
 ## 构建
 
 ```makefile
-# SUT: SUTReal.cpp 注入 virtual 后编译真实的 SUT.cpp，只有该目标文件被插桩
+# SUT：SUTReal.cpp 注入 virtual 后编译真实的 SUT.cpp，只有该目标文件被插桩。
 $(CXX) -std=c++17 $(CPPFLAGS) --coverage -c test/SUTReal.cpp -o build/SUTReal.o
-# 桩的方法实现
+# 桩方法实现
 $(CXX) -std=c++17 $(CPPFLAGS) -c test/SUTStub.cpp -o build/SUTStub.o
 
-# Test: the test itself and the library are not measured
+# 测试：测试代码和库不进行覆盖率统计。
 $(CXX) -std=c++17 $(CPPFLAGS) --include SUTStub.h -c test/test_sut.cpp -o build/test_sut.o
 $(CXX) --coverage build/test_sut.o build/SUTStub.o build/SUTReal.o libcppdatasetutil.a -o build/test_sut
 ```
@@ -260,8 +263,8 @@ $(CXX) --coverage build/test_sut.o build/SUTStub.o build/SUTReal.o libcppdataset
 
 ```sh
 git submodule update --init
-make test       # build and run
-make coverage   # gcov; fails unless line coverage of SUT.cpp is 100%
+make test       # 构建并运行测试
+make coverage   # 运行 gcov；若 SUT.cpp 的行覆盖率未达到 100% 则失败
 ```
 需要 g++（C++17）、make 和 gcov。CppDatasetUtil 作为子模块位于
 `third_party/CppDatasetUtil`，仅供测试使用。
@@ -307,4 +310,4 @@ SUT 的分支已全部覆盖；`make coverage` 仅将其作为参考输出。
 
 ---
 
-文档版本: 1.3.0
+文档版本: 1.4.0

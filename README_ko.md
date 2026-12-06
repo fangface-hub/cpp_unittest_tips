@@ -12,6 +12,10 @@ C++에서 단위 테스트 커버리지 100%를 달성하기 위한 스텁 설�
 - 테스트 코드는 `SUT`라는 이름만 사용하며, 실제 클래스를 아는 것은 스텁뿐임
 - 메서드별로 실제 구현과 스텁을 전환할 수 있음
 
+## 동작 방식
+
+SUT는 **System Under Test**의 약자로 테스트 대상 클래스를 뜻합니다. 일반적인 Mock은 같은 객체의 메서드에서 다른 메서드를 호출하는 내부 호출을 대체하기 어렵습니다. 이 기법은 테스트 빌드에서만 선택한 SUT 메서드에 `virtual`을 삽입합니다. 그러면 `Process()` 내부의 `Calc()` 호출이 `SUTStub::Calc()`으로 전달되어 실제 구현이나 설정된 스텁 값을 선택할 수 있습니다. 예를 들어 `Calc()` 스텁이 `42`를 반환하면 실제 `Process()`의 결과는 `43`입니다. 프로덕션용 SUT 소스는 수정하지 않습니다.
+
 ## 테스트 대상 코드
 
 **src/SUT.h**
@@ -21,17 +25,18 @@ C++에서 단위 테스트 커버리지 100%를 달성하기 위한 스텁 설�
 
 class SUT {
  public:
-  // 2 * x. Throws std::invalid_argument if x is negative.
+  // 2 * x를 반환합니다. x가 음수이면 std::invalid_argument를 던집니다.
   int Calc(int x);
-  // Calc(x) + 1; -1 if Calc throws. Calls Calc internally.
+  // Calc(x) + 1을 반환합니다. Calc가 예외를 던지면 -1을 반환합니다.
+  // 내부에서 Calc를 호출합니다.
   int Process(int x);
 
  protected:
-  // 2 * v. Used by Calc.
+  // 2 * v를 반환합니다. Calc에서 호출합니다.
   int Double(int v);
 
  private:
-  // v + 1. Used by Process.
+  // v + 1을 반환합니다. Process에서 호출합니다.
   int Increment(int v);
 };
 ```
@@ -52,7 +57,7 @@ int SUT::Calc(int x) {
 
 int SUT::Process(int x) {
   try {
-    return Increment(Calc(x));  // internal call
+    return Increment(Calc(x));  // 내부 호출
   } catch (const std::invalid_argument&) {
     return -1;
   }
@@ -73,32 +78,32 @@ int SUT::Increment(int v) { return v + 1; }
 
 ```cpp
 #pragma once
-// Declaration of the SUT stub, compiled into the test with --include SUTStub.h.
-// The production build never uses this header.
+// SUT 스텁 선언입니다. --include SUTStub.h 옵션으로 테스트에 강제 포함합니다.
+// 프로덕션 빌드에서는 이 헤더를 사용하지 않습니다.
 //
-//  - SUT.h is read with "virtual" injected into Calc / Process, so SUT's
-//    internal calls (Calc inside Process) dispatch to SUTStub and can be
-//    stubbed. test/SUTReal.cpp compiles the unmodified SUT.cpp the same way.
-//  - SUTStub overrides them; with useReal it calls SUT::Calc (qualified, so
-//    non-virtual) which is the real code.
-//  - Stub method bodies live in test/SUTStub.cpp.
-//  - SUTStub derives from SUT and defines the original names.
-//  - The final #define turns "SUT" into SUTStub, so the test only ever writes
-//    "SUT" and SUTStub is the only code that knows the real class.
+// - SUT.h를 읽을 때 Calc / Process에 virtual을 삽입하므로 Process 안의 Calc
+//   같은 SUT 내부 호출이 SUTStub으로 전달되어 스텁 처리됩니다.
+//   test/SUTReal.cpp도 같은 방식으로 수정하지 않은 SUT.cpp를 컴파일합니다.
+// - SUTStub은 이 메서드들을 재정의합니다. useReal이면 SUT::Calc처럼 클래스명을
+//   지정해 실제 구현을 비가상 호출합니다.
+// - 스텁 메서드 본문은 test/SUTStub.cpp에 있습니다.
+// - SUTStub은 SUT를 상속하고 기존 메서드 이름을 정의합니다.
+// - 마지막 #define이 SUT를 SUTStub으로 바꾸므로 테스트는 SUT만 사용하고,
+//   실제 클래스 이름은 스텁만 알면 됩니다.
 #include <cstdint>
 #include <map>
 #include <stdexcept>
 
-// Include everything that must not see the macros BEFORE the macros below.
+// 아래 매크로의 영향을 받으면 안 되는 헤더는 매크로보다 먼저 포함합니다.
 
-// Make the SUT's methods virtual (test build only) so that calls inside the
-// SUT, such as Calc(x) in Process, dispatch to SUTStub and can be stubbed.
+// 테스트 빌드에서만 SUT 메서드를 virtual로 만들어 Process 안의 Calc(x) 같은
+// 내부 호출이 SUTStub으로 전달되어 스텁 처리되게 합니다.
 #define Calc virtual Calc
 #define Process virtual Process
-// Expose protected / private members so the test (and SUTStub) can reach them.
+// 테스트 코드와 SUTStub이 protected / private 멤버에 접근할 수 있게 합니다.
 #define protected public
 #define private public
-// Drop a leftover "#define SUT SUTStub" if this header is seen again.
+// 헤더가 다시 포함될 때를 대비해 기존 "#define SUT SUTStub"을 해제합니다.
 #ifdef SUT
 #undef SUT
 #endif
@@ -113,7 +118,7 @@ class SUTStub : public SUT {
  public:
   enum class Method { Calc, Process };
 
-  // One slot per return type; add members (and StubTag values) as needed.
+  // 반환 타입별 저장 공간입니다. 필요하면 멤버와 StubTag 값을 추가합니다.
   union StubValue {
     int i;
     StubValue() {}
@@ -141,18 +146,18 @@ class SUTStub : public SUT {
   int Process(int x) override;
 };
 
-// From here on, "SUT" means the stub.
+// 여기서부터 "SUT"는 스텁을 의미합니다.
 #define SUT SUTStub
 ```
 
 **test/SUTStub.cpp**
 
 ```cpp
-// Stub method bodies. useReal forwards to the real implementation, which is
-// compiled separately in SUTReal.cpp.
+// 스텁 메서드 본문입니다. useReal이면 SUTReal.cpp에서 별도로 컴파일한
+// 실제 구현에 처리를 위임합니다.
 #include "SUTStub.h"
 
-// The header ends with "#define SUT SUTStub"; this file needs the real name.
+// 헤더 끝에서 "#define SUT SUTStub"을 정의하므로 이 파일에서는 실제 이름을 사용합니다.
 #undef SUT
 
 int SUTStub::Calc(int x) {
@@ -169,12 +174,12 @@ int SUTStub::Process(int x) {
 **test/SUTReal.cpp**
 
 ```cpp
-// Compiles the unmodified src/SUT.cpp. SUT.h is read with "virtual" injected
-// (same as SUTStub.h) so SUT's internal calls go through SUTStub. Only this
-// object is instrumented.
+// 수정하지 않은 src/SUT.cpp를 컴파일합니다. SUTStub.h와 마찬가지로 SUT.h를
+// 읽을 때 virtual을 삽입해 SUT 내부 호출이 SUTStub을 거치게 합니다.
+// 계측 대상은 이 오브젝트뿐입니다.
 #define Calc virtual Calc
 #define Process virtual Process
-// Expose protected / private members so the test (and SUTStub) can reach them.
+// 테스트 코드와 SUTStub이 protected / private 멤버에 접근할 수 있게 합니다.
 #define protected public
 #define private public
 #include "SUT.h"
@@ -200,42 +205,42 @@ int main(int argc, char** argv) {
   const std::string dir = argc > 1 ? argv[1] : "test/dataset";
   using Method = SUT::Method;
 
-  // Structured binding: path = file name, d = parsed contents of that file.
+  // 구조화 바인딩: path는 파일 이름, d는 파일을 파싱한 데이터입니다.
   for (const auto& [path, d] : Dataset::LoadDirectory(dir)) {
-    // A fresh SUT per case so stub settings never leak between cases.
+    // 케이스 간 스텁 설정이 섞이지 않도록 케이스마다 새 SUT를 만듭니다.
     SUT sut;
-    // Everything is real unless the case stubs it.
+    // 케이스에서 스텁을 설정하지 않으면 실제 구현을 사용합니다.
     sut.SetUseReal(Method::Calc, true);
     sut.SetUseReal(Method::Process, true);
     if (d.contains("stub")) {
-      // ... SetUseReal(m, false) and SetStubReturn(m, ...) per stubbed method
+      // ... 스텁 메서드마다 SetUseReal(m, false)와 SetStubReturn(m, ...)을 설정합니다.
     }
 
     const std::string target = Str(d, "target");
     const int x = Int(d, "x");
-    // Lambda that calls the method named by "target" with argument x.
-    // [&] captures sut, target and x by reference. It is a lambda so the
-    // same call can be run plainly or inside try/catch below.
+    // target에 지정된 메서드를 인수 x로 호출하는 람다입니다.
+    // [&]는 sut / target / x를 참조 캡처합니다. 람다를 사용하면 일반 실행과
+    // 아래 try/catch 실행에서 같은 호출 코드를 재사용할 수 있습니다.
     auto run = [&]() {
       if (target == "Calc") return sut.Calc(x);
       if (target == "Process") return sut.Process(x);
-      // Double / Increment are protected / private in production; the test
-      // build exposes them (see SUTStub.h).
+      // 프로덕션에서 Double / Increment는 protected / private이지만 테스트
+      // 빌드에서는 접근할 수 있습니다(SUTStub.h 참조).
       if (target == "Double") return sut.Double(x);  // protected
       return sut.Increment(x);                       // private
     };
 
     if (d.contains("throws")) {
-      // CHECK that run() throws
+      // run()이 예외를 던지는지 CHECK로 확인합니다.
     } else {
-      // Normal case: compare the return value with "expected".
+      // 일반 케이스: 반환값과 "expected"를 비교합니다.
       CHECK(path, run() == Int(d, "expected"));
     }
   }
 }
 ```
 
-Each file in `test/dataset` is one case, for example `process_calc_stubbed.yaml`:
+`test/dataset`의 각 파일은 하나의 테스트 케이스입니다. 예: `process_calc_stubbed.yaml`
 
 ```yaml
 target: Process
@@ -247,12 +252,12 @@ expected: 43
 ## 빌드
 
 ```makefile
-# SUT: SUTReal.cpp가 virtual을 주입해 실제 SUT.cpp를 컴파일한다. 계측 대상은 이 오브젝트뿐
+# SUT: SUTReal.cpp가 virtual을 주입해 실제 SUT.cpp를 컴파일한다. 계측 대상은 이 오브젝트뿐입니다.
 $(CXX) -std=c++17 $(CPPFLAGS) --coverage -c test/SUTReal.cpp -o build/SUTReal.o
-# 스텁의 메서드 본문
+# 스텁 메서드 구현
 $(CXX) -std=c++17 $(CPPFLAGS) -c test/SUTStub.cpp -o build/SUTStub.o
 
-# Test: the test itself and the library are not measured
+# 테스트: 테스트 코드와 라이브러리는 계측하지 않습니다.
 $(CXX) -std=c++17 $(CPPFLAGS) --include SUTStub.h -c test/test_sut.cpp -o build/test_sut.o
 $(CXX) --coverage build/test_sut.o build/SUTStub.o build/SUTReal.o libcppdatasetutil.a -o build/test_sut
 ```
@@ -260,8 +265,8 @@ $(CXX) --coverage build/test_sut.o build/SUTStub.o build/SUTReal.o libcppdataset
 
 ```sh
 git submodule update --init
-make test       # build and run
-make coverage   # gcov; fails unless line coverage of SUT.cpp is 100%
+make test       # 빌드하고 테스트 실행
+make coverage   # gcov 실행; SUT.cpp의 라인 커버리지가 100% 미만이면 실패
 ```
 g++(C++17), make, gcov가 필요합니다. CppDatasetUtil은
 `third_party/CppDatasetUtil`에 서브모듈로 들어 있으며 테스트에서만 사용합니다.
@@ -310,4 +315,4 @@ g++(C++17), make, gcov가 필요합니다. CppDatasetUtil은
 
 ---
 
-문서 버전: 1.3.0
+문서 버전: 1.4.0
