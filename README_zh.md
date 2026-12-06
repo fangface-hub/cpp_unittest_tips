@@ -1,20 +1,68 @@
 [English](README.md) | [日本語](README_ja.md) | [Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [한국어](README_ko.md) | 简体中文
 
-# C++ 桩（Stub）设计技巧
+# 不修改被测对象，在 C++ 中替换内部调用的桩技术
 
-在 C++ 中让单元测试覆盖率达到 100% 的桩设计经验。
-本仓库是该技巧的具体示例，应用于一个 SUT。
-测试使用 [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil) 构造输入，SUT 本身不依赖它。
-该技巧的桩可以用 [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater)（基于 Clang LibTooling）自动生成。
+本文介绍如何不修改**被测对象（SUT: System Under Test）**，就能将内部方法调用替换为桩。
 
-- 完全不修改被测代码（SUT）
-- `virtual` 以及 `private` / `protected` 仅在测试构建中处理，SUT 源码不变
-- 测试代码只写 `SUT` 这个名字，只有桩知道真正的类
-- 可以按方法逐个在真实实现和桩之间切换
+- 不修改 SUT 源码及生产代码中的 `private` / `protected`
+- 不向生产代码添加 `virtual`
+- 可以替换 SUT 内部的自调用
+- 可以与 gcov 覆盖率测量和数据驱动测试结合
 
-## 工作原理
+[完整示例](https://github.com/fangface-hub/cpp_unittest_tips)
 
-SUT 是 **System Under Test** 的缩写，指被测试的类。通常，传统 Mock 无法替换同一对象中一个方法对另一个方法的内部调用。因此，本技巧只在测试构建时为选定的 SUT 方法注入 `virtual`。这样，`Process()` 内部调用 `Calc()` 时会分派到 `SUTStub::Calc()`，测试可以选择真实实现或配置的桩值。例如，若 `Calc()` 的桩返回 `42`，真实的 `Process()` 将返回 `43`。生产环境中的 SUT 源码保持不变。
+## 什么是 SUT
+
+SUT 是 **System Under Test** 的缩写，指被测对象。示例中的类名为 `SUT`；在实际项目中可以是 `OrderService`、`PacketParser` 或 `UserManager`。
+
+## 要解决的问题
+
+假设 `Process()` 调用同一对象的非虚方法 `Calc()`：
+
+```cpp
+class SUT {
+ public:
+  int Calc(int x);
+  int Process(int x);
+};
+```
+
+```text
+Process()
+ └─ Calc()  ← 真实实现
+```
+
+传统 Mock 无法在执行 `sut.Process(5)` 时替换这一非虚内部调用，因此无法在使用真实 `Process` 的同时只替换 `Calc`。
+
+## 技术原理
+
+仅在测试构建时为选定方法注入 `virtual`，使内部调用分派到 `SUTStub`：
+
+```text
+Process()
+ └─ virtual Calc()
+      ↓
+   SUTStub::Calc()
+```
+
+```cpp
+using Method = SUT::Method;
+SUT sut;
+sut.SetUseReal(Method::Process, true);
+sut.SetUseReal(Method::Calc, false);
+sut.SetStubReturn(Method::Calc, 42);
+
+sut.Process(5);
+```
+
+真实的 `Process` 调用 `Calc` 的桩并得到 `42`，然后加一并返回 `43`。
+
+| 项目 | 传统 Mock 框架 | 本技巧 |
+| :-- | :-- | :-- |
+| 生产代码中的虚方法 | 通常需要 | 不需要 |
+| 依赖注入或接口提取 | 通常需要 | 不需要 |
+| 修改 SUT 源码 | 有时需要 | 不需要 |
+| 替换内部自调用 | 非虚方法难以替换 | 测试中虚拟化的方法可以替换 |
 
 ## 被测代码
 
@@ -27,8 +75,8 @@ class SUT {
  public:
   // 返回 2 * x。若 x 为负数，则抛出 std::invalid_argument。
   int Calc(int x);
-  // 返回 Calc(x) + 1；若 Calc 抛出异常，则返回 -1。
-  // 内部会调用 Calc。
+  // 内部调用 Calc 并返回 Calc(x) + 1。
+  // 若 Calc 抛出 std::invalid_argument，则返回 -1。
   int Process(int x);
 
  protected:
@@ -71,6 +119,8 @@ int SUT::Increment(int v) { return v + 1; }
 异常）。`Process` 在内部调用 `Calc`。
 
 ## 测试桩
+
+> 该技巧的桩可以通过 [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater) 自动生成。
 
 `test/SUTStub.h` 声明桩，`test/SUTStub.cpp` 包含其方法实现，`test/SUTReal.cpp` 编译真实的 SUT。每一步都在代码注释中说明，要点如下。
 
@@ -128,15 +178,23 @@ class SUTStub : public SUT {
   enum class StubTag { None, Int };
 
   struct StubConfig {
+    // 为 true 时调用真实实现。
     bool useReal = false;
+
+    // 存储在 value 中的值的类型。
     StubTag tag = StubTag::None;
+
+    // 桩的返回值。
     StubValue value;
   };
 
+  // 各方法的桩配置。
   std::map<Method, StubConfig> configMap;
 
+  // 设置指定方法是否使用真实实现。
   void SetUseReal(Method m, bool use) { configMap[m].useReal = use; }
 
+  // 设置 int 类型的返回值。
   void SetStubReturn(Method m, int v) {
     configMap[m].value.i = v;
     configMap[m].tag = StubTag::Int;
@@ -161,11 +219,15 @@ class SUTStub : public SUT {
 
 int SUTStub::Calc(int x) {
   auto& c = configMap[Method::Calc];
+
+  // useReal 为真时调用真实实现，否则返回配置的桩值。
   return c.useReal ? SUT::Calc(x) : c.value.i;
 }
 
 int SUTStub::Process(int x) {
   auto& c = configMap[Method::Process];
+
+  // useReal 为真时调用真实实现，否则返回配置的桩值。
   return c.useReal ? SUT::Process(x) : c.value.i;
 }
 ```
@@ -188,10 +250,11 @@ int SUTStub::Process(int x) {
 #include "SUT.cpp"
 ```
 
-- **注入 `virtual`**：用 `#define Calc virtual Calc` / `#define Process virtual Process` 包住 `#include "SUT.h"`，仅在测试构建中让 SUT 的方法成为虚函数。不能受影响的头文件（标准库和第三方库头文件）要在这些宏**之前**包含。类关键字的宏在标准中属未规定行为，但在 g++/clang++ 上实际可用。
+- **注入 `virtual`**：用 `#define Calc virtual Calc` / `#define Process virtual Process` 包住 `#include "SUT.h"`，仅在测试构建中让 SUT 的方法成为虚函数。不能受影响的头文件要在这些宏**之前**包含。C++ 禁止将 `private`、`protected` 等关键字用作宏名；此示例依赖编译器扩展。
 - **用同样方式编译真实的 SUT**：正式构建完全不使用 `SUTStub.h`。`test/SUTReal.cpp` 在读取 `SUT.h` 时应用同样的宏，然后包含未修改的 `SUT.cpp`。`Process` 中的 `Calc(x)` 变为虚调用，因此 **SUT 内部的自调用也会到达 `SUTStub`，可以被桩替换**。
+- **为什么单独编译 `SUTReal.cpp`**：只有 `SUTReal.o` 使用 `--coverage` 编译并传给 gcov。若将桩和 SUT 合并到一个目标文件，报告中会混入桩方法；若不插桩，则无法测量 SUT。
 - **桩类**：`SUTStub` 继承 `SUT` 并重写 `Calc` / `Process`（实现在 `SUTStub.cpp`）。`useReal` 为真时用限定调用 `SUT::Calc(x)`（非虚，不会递归）调用真实代码；否则返回已设置的桩值。
-- **返回类型**：要支持更多类型，在 `StubValue`（union）中加成员，在 `StubTag` 中加值。返回类型不同的方法也可由一个 `configMap` 统一管理。
+- **返回类型**：要支持更多类型，在 `StubValue` 中加成员，在 `StubTag` 中加值，并相应修改配置和桩的读取逻辑。不同返回类型可由一个 `configMap` 管理。本例记录类型标签，但读取时不验证。
 - 头文件末尾的 **`#define SUT SUTStub`** 让测试代码只需写 `SUT sut;` 就得到桩。`SUTStub.cpp` 用 `#undef SUT` 取消它，以便使用真实的类名。
 
 ## 测试代码
@@ -200,6 +263,7 @@ int SUTStub::Process(int x) {
 
 ```cpp
 int main(int argc, char** argv) {
+  // 选择 YAML 测试用例目录，默认使用 test/dataset。
   const std::string dir = argc > 1 ? argv[1] : "test/dataset";
   using Method = SUT::Method;
 
@@ -229,8 +293,10 @@ int main(int argc, char** argv) {
     };
 
     if (d.contains("throws")) {
+      // 异常用例示例：target: Calc, x: -1, throws: true
       // 使用 CHECK 验证 run() 会抛出异常。
     } else {
+      // 普通用例示例：target: Calc, x: 3, expected: 6
       // 普通用例：将返回值与 "expected" 比较。
       CHECK(path, run() == Int(d, "expected"));
     }
@@ -238,7 +304,7 @@ int main(int argc, char** argv) {
 }
 ```
 
-`test/dataset` 中的每个文件对应一个测试用例，例如 `process_calc_stubbed.yaml`：
+`test/dataset` 中每个 YAML 文件对应一个测试用例。例如，`process_calc_stubbed.yaml` 将内部 `Calc` 调用的桩值设为 42，并验证 `Process` 返回 43：
 
 ```yaml
 target: Process
@@ -307,6 +373,12 @@ SUT 的分支已全部覆盖；`make coverage` 仅将其作为参考输出。
 | `test/dataset/*.yaml` | 测试用例（输入、桩设置、期望结果），每个文件一个 |
 | `Makefile` | 构建和覆盖率判定 |
 | `third_party/CppDatasetUtil` | 子模块（仅测试使用） |
+
+---
+
+## 总结
+
+本技巧仅在测试构建中注入 `virtual`、开放 `private` / `protected` 成员并将 `SUT` 替换为 `SUTStub`。其特点是不修改 SUT，也能将 `Process()` → `Calc()` 等自调用转发到 `SUTStub::Calc()`。当生产代码难以大幅修改，又需要高覆盖率和部分桩时，此方法很有用。
 
 ---
 

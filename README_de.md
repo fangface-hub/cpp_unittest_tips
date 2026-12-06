@@ -1,20 +1,68 @@
 [English](README.md) | [日本語](README_ja.md) | Deutsch | [Français](README_fr.md) | [Italiano](README_it.md) | [한국어](README_ko.md) | [简体中文](README_zh.md)
 
-# Techniken für den Entwurf von C++-Stubs
+# Interne Aufrufe in C++ stubben, ohne das Testobjekt zu ändern
 
-Know-how zum Stub-Entwurf, um in C++ eine Unit-Test-Abdeckung von 100 % zu erreichen.
-Dieses Repository ist ein konkretes Beispiel der Technik, angewandt auf ein SUT.
-Die Tests erzeugen ihre Eingaben mit [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil); das SUT selbst hängt nicht davon ab.
-Stubs für diese Technik lassen sich mit [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater) (auf Clang LibTooling basierend) automatisch erzeugen.
+Dieser Artikel zeigt, wie interne Methodenaufrufe gestubbt werden, ohne das **System Under Test (SUT)** zu ändern.
 
-- Keine Änderungen am zu testenden Code (SUT)
-- `virtual` und `private`/`protected` werden nur im Test-Build behandelt; die SUT-Quellen bleiben unberührt
-- Der Testcode schreibt immer nur den Namen `SUT`; nur der Stub kennt die echte Klasse
-- Jede Methode lässt sich einzeln zwischen echt und gestubbt umschalten
+- Keine Änderung am SUT-Quellcode oder an `private` / `protected` in der Produktion
+- Kein `virtual` im Produktionscode erforderlich
+- Interne Selbstaufrufe lassen sich stubben
+- Mit gcov-Abdeckungsmessung und datengesteuerten Tests kombinierbar
 
-## Funktionsweise
+[Vollständiges Beispiel](https://github.com/fangface-hub/cpp_unittest_tips)
 
-SUT steht für **System Under Test**, also die zu testende Klasse. Ein herkömmlicher Mock kann normalerweise keinen Methodenaufruf auf demselben Objekt ersetzen. Deshalb wird `virtual` nur im Test-Build in ausgewählte SUT-Methoden eingefügt. Ein interner Aufruf wie `Process()` → `Calc()` wird dann an `SUTStub::Calc()` weitergeleitet. Dort kann der Test zwischen echter Implementierung und Stub-Wert wählen. Gibt das Stub für `Calc()` den Wert `42` zurück, liefert ein echtes `Process()` den Wert `43`. Die SUT-Quellen für die Produktion bleiben unverändert.
+## Was ist das SUT?
+
+SUT bedeutet **System Under Test**, also das Testobjekt. Im Beispiel heißt die Klasse `SUT`; in einem Projekt könnte sie `OrderService`, `PacketParser` oder `UserManager` heißen.
+
+## Das Problem
+
+Angenommen, `Process()` ruft auf demselben Objekt die nicht virtuelle Methode `Calc()` auf:
+
+```cpp
+class SUT {
+ public:
+  int Calc(int x);
+  int Process(int x);
+};
+```
+
+```text
+Process()
+ └─ Calc()  ← echte Implementierung
+```
+
+Ein herkömmliches Mock kann diesen nicht virtuellen internen Aufruf bei `sut.Process(5)` nicht ersetzen. So lässt sich `Process` nicht mit ausschließlich gestubbtem `Calc` testen.
+
+## Die Technik
+
+Der Test-Build fügt ausgewählten Methoden `virtual` hinzu. Interne Aufrufe können dadurch an `SUTStub` weitergeleitet werden:
+
+```text
+Process()
+ └─ virtual Calc()
+      ↓
+   SUTStub::Calc()
+```
+
+```cpp
+using Method = SUT::Method;
+SUT sut;
+sut.SetUseReal(Method::Process, true);
+sut.SetUseReal(Method::Calc, false);
+sut.SetStubReturn(Method::Calc, 42);
+
+sut.Process(5);
+```
+
+Das echte `Process` ruft das gestubbte `Calc` auf, das `42` liefert. `Process` addiert eins und gibt `43` zurück.
+
+| Merkmal | Herkömmliches Mock-Framework | Diese Technik |
+| :-- | :-- | :-- |
+| Virtuelle Methoden im Produktionscode | Häufig erforderlich | Nicht erforderlich |
+| Dependency Injection oder Interface-Extraktion | Häufig erforderlich | Nicht erforderlich |
+| Änderung am SUT-Quellcode | Manchmal erforderlich | Nicht erforderlich |
+| Interne Selbstaufrufe ersetzen | Bei nicht virtuellen Methoden schwierig | Für im Test virtualisierte Methoden möglich |
 
 ## Zu testender Code
 
@@ -27,8 +75,8 @@ class SUT {
  public:
   // Gibt 2 * x zurück. Wirft std::invalid_argument, wenn x negativ ist.
   int Calc(int x);
-  // Gibt Calc(x) + 1 zurück; bei einer Ausnahme von Calc den Wert -1.
-  // Ruft Calc intern auf.
+  // Ruft Calc intern auf und gibt Calc(x) + 1 zurück.
+  // Gibt -1 zurück, wenn Calc std::invalid_argument auslöst.
   int Process(int x);
 
  protected:
@@ -71,6 +119,8 @@ int SUT::Increment(int v) { return v + 1; }
 zwei (normal / Ausnahme). `Process` ruft intern `Calc` auf.
 
 ## Test-Stub
+
+> Stubs für diese Technik können mit [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater) automatisch erzeugt werden.
 
 `test/SUTStub.h` deklariert den Stub, `test/SUTStub.cpp` enthält dessen Methodenrümpfe und `test/SUTReal.cpp` kompiliert das echte SUT. Die Kommentare im Code erklären jeden Schritt; die wichtigsten Punkte stehen unten.
 
@@ -128,15 +178,23 @@ class SUTStub : public SUT {
   enum class StubTag { None, Int };
 
   struct StubConfig {
+    // Bei true die echte Implementierung aufrufen.
     bool useReal = false;
+
+    // Typ des in value gespeicherten Werts.
     StubTag tag = StubTag::None;
+
+    // Rückgabewert des Stubs.
     StubValue value;
   };
 
+  // Stub-Konfiguration pro Methode.
   std::map<Method, StubConfig> configMap;
 
+  // Festlegen, ob eine Methode ihre echte Implementierung verwendet.
   void SetUseReal(Method m, bool use) { configMap[m].useReal = use; }
 
+  // Einen int-Rückgabewert festlegen.
   void SetStubReturn(Method m, int v) {
     configMap[m].value.i = v;
     configMap[m].tag = StubTag::Int;
@@ -162,11 +220,15 @@ class SUTStub : public SUT {
 
 int SUTStub::Calc(int x) {
   auto& c = configMap[Method::Calc];
+
+  // Bei useReal die echte Implementierung aufrufen, sonst den Stub-Wert zurückgeben.
   return c.useReal ? SUT::Calc(x) : c.value.i;
 }
 
 int SUTStub::Process(int x) {
   auto& c = configMap[Method::Process];
+
+  // Bei useReal die echte Implementierung aufrufen, sonst den Stub-Wert zurückgeben.
   return c.useReal ? SUT::Process(x) : c.value.i;
 }
 ```
@@ -190,10 +252,11 @@ int SUTStub::Process(int x) {
 #include "SUT.cpp"
 ```
 
-- **`virtual` einschleusen.** `#define Calc virtual Calc` / `#define Process virtual Process` um `#include "SUT.h"` machen die Methoden des SUT nur im Test-Build virtuell. Header, die nicht betroffen sein dürfen (Standard- und Bibliotheks-Header), werden **vor** diesen Makros eingebunden. Schlüsselwort-ähnliche Makros sind formal unspezifiziert; mit g++/clang++ funktioniert es in der Praxis.
+- **`virtual` einschleusen.** `#define Calc virtual Calc` / `#define Process virtual Process` um `#include "SUT.h"` machen die Methoden des SUT nur im Test-Build virtuell. Nicht betroffene Header werden **vor** diesen Makros eingebunden. C++ verbietet Schlüsselwörter wie `private` und `protected` als Makronamen; das Beispiel hängt von Compiler-Erweiterungen ab.
 - **Das echte SUT genauso kompilieren.** Der Produktions-Build nutzt `SUTStub.h` nie. `test/SUTReal.cpp` wendet beim Lesen von `SUT.h` dieselben Makros an und bindet dann das unveränderte `SUT.cpp` ein. Der Aufruf `Calc(x)` in `Process` ist nun ein virtueller Aufruf, **die Selbstaufrufe des SUT erreichen also `SUTStub` und können gestubbt werden**.
+- **Warum `SUTReal.cpp` getrennt ist.** Nur `SUTReal.o` wird mit `--coverage` gebaut und an gcov übergeben. Wären Stub und SUT in einem Objekt, würden Stub-Methoden im Bericht erscheinen; ohne Instrumentierung wäre auch das SUT nicht messbar.
 - **Stub-Klasse.** `SUTStub` erbt von `SUT` und überschreibt `Calc` / `Process` (Rümpfe in `SUTStub.cpp`). Ist `useReal` wahr, ruft sie den echten Code mit qualifiziertem Aufruf `SUT::Calc(x)` auf (nicht virtuell, keine Rekursion); sonst liefert sie den konfigurierten Stub-Wert.
-- **Rückgabetypen.** Für weitere Typen ein Mitglied zu `StubValue` (der Union) und einen Wert zu `StubTag` hinzufügen. Eine `configMap` verwaltet Methoden mit unterschiedlichen Rückgabetypen.
+- **Rückgabetypen.** Für weitere Typen ein Mitglied zu `StubValue` und einen Wert zu `StubTag` hinzufügen sowie Konfiguration und Lesezugriffe der Stubs anpassen. Eine `configMap` verwaltet verschiedene Rückgabetypen. Der Tag wird im Beispiel gespeichert, beim Lesen aber nicht geprüft.
 - **`#define SUT SUTStub`** am Ende des Headers sorgt dafür, dass der Testcode nur `SUT sut;` schreibt und den Stub erhält. `SUTStub.cpp` hebt es mit `#undef SUT` auf, um die echte Klasse zu benennen.
 
 ## Testcode
@@ -202,6 +265,7 @@ int SUTStub::Process(int x) {
 
 ```cpp
 int main(int argc, char** argv) {
+  // Verzeichnis der YAML-Testfälle bestimmen; Standard ist test/dataset.
   const std::string dir = argc > 1 ? argv[1] : "test/dataset";
   using Method = SUT::Method;
 
@@ -231,8 +295,10 @@ int main(int argc, char** argv) {
     };
 
     if (d.contains("throws")) {
+      // Ausnahmefall, Beispiel: target: Calc, x: -1, throws: true
       // Mit CHECK prüfen, dass run() eine Ausnahme auslöst.
     } else {
+      // Normalfall, Beispiel: target: Calc, x: 3, expected: 6
       // Normalfall: Rückgabewert mit "expected" vergleichen.
       CHECK(path, run() == Int(d, "expected"));
     }
@@ -240,7 +306,7 @@ int main(int argc, char** argv) {
 }
 ```
 
-Jede Datei in `test/dataset` enthält einen Testfall, zum Beispiel `process_calc_stubbed.yaml`:
+Jede YAML-Datei in `test/dataset` enthält einen Testfall. Beispielsweise stubbt `process_calc_stubbed.yaml` den internen Aufruf von `Calc` auf 42 und prüft, dass `Process` 43 zurückgibt:
 
 ```yaml
 target: Process
@@ -314,6 +380,12 @@ Zweig des SUT abgedeckt ist; `make coverage` gibt sie nur zur Information
 | `test/dataset/*.yaml` | Testfälle (Eingabe, Stubs, erwartetes Ergebnis), einer pro Datei |
 | `Makefile` | Build und Abdeckungsprüfung |
 | `third_party/CppDatasetUtil` | Submodul (nur für Tests) |
+
+---
+
+## Zusammenfassung
+
+Nur im Test-Build fügt die Technik `virtual` hinzu, macht `private`- / `protected`-Member zugänglich und ersetzt `SUT` durch `SUTStub`. Selbstaufrufe wie `Process()` → `Calc()` können so ohne Änderung des SUT an `SUTStub::Calc()` weitergeleitet werden. Das hilft bei schwer änderbarem Produktionscode und partiellen Stubs mit hoher Abdeckung.
 
 ---
 
