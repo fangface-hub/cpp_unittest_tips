@@ -1,16 +1,68 @@
 English | [日本語](README_ja.md) | [Deutsch](README_de.md) | [Français](README_fr.md) | [Italiano](README_it.md) | [한국어](README_ko.md) | [简体中文](README_zh.md)
 
-# C++ Stub Design Techniques
+# Stubbing Internal Calls in C++ Without Changing the System Under Test
 
-Know-how on stub design for reaching 100% unit-test coverage in C++.
-This repository is a concrete example of the technique, applied to a SUT.
-The tests build their inputs with [CppDatasetUtil](https://github.com/fangface-hub/CppDatasetUtil); the SUT itself does not depend on it.
-Stubs for this technique can be generated automatically with [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater) (Clang LibTooling based).
+This article shows how to stub internal method calls without changing the **System Under Test (SUT)**.
 
-- No changes to the code under test (SUT)
-- `virtual` and `private`/`protected` are handled by the test build only; SUT sources are untouched
-- Test code only ever writes the name `SUT`; only the stub knows the real class
-- Each method can be switched individually between real and stubbed
+- No changes to the SUT source or production `private` / `protected` access
+- No `virtual` added to production code
+- Internal self-calls can be stubbed
+- Compatible with gcov coverage and data-driven tests
+
+[Complete sample](https://github.com/fangface-hub/cpp_unittest_tips)
+
+## What is the SUT?
+
+SUT means **System Under Test**. The example calls the class `SUT`; in a real project it might be `OrderService`, `PacketParser`, or `UserManager`.
+
+## The problem
+
+Suppose `Process()` calls the non-virtual `Calc()` on the same object:
+
+```cpp
+class SUT {
+ public:
+  int Calc(int x);
+  int Process(int x);
+};
+```
+
+```text
+Process()
+ └─ Calc()  ← real implementation
+```
+
+With a conventional mock, `sut.Process(5)` cannot replace this non-virtual internal call. That prevents testing the real `Process` with only `Calc` stubbed.
+
+## The technique
+
+The test build injects `virtual` into selected methods, allowing internal calls to dispatch to `SUTStub`:
+
+```text
+Process()
+ └─ virtual Calc()
+      ↓
+   SUTStub::Calc()
+```
+
+```cpp
+using Method = SUT::Method;
+SUT sut;
+sut.SetUseReal(Method::Process, true);
+sut.SetUseReal(Method::Calc, false);
+sut.SetStubReturn(Method::Calc, 42);
+
+sut.Process(5);
+```
+
+The real `Process` calls the stubbed `Calc`, which returns `42`; `Process` adds one and returns `43`.
+
+| Aspect | Conventional mock framework | This technique |
+| :-- | :-- | :-- |
+| Production virtual methods | Often required | Not required |
+| Dependency injection or interface extraction | Often required | Not required |
+| Changes to SUT source | Sometimes required | Not required |
+| Replacing internal self-calls | Difficult for non-virtual methods | Possible for methods made virtual in the test build |
 
 ## Code under test
 
@@ -23,7 +75,8 @@ class SUT {
  public:
   // 2 * x. Throws std::invalid_argument if x is negative.
   int Calc(int x);
-  // Calc(x) + 1; -1 if Calc throws. Calls Calc internally.
+  // Calls Calc internally and returns Calc(x) + 1.
+  // Returns -1 if Calc throws std::invalid_argument.
   int Process(int x);
 
  protected:
@@ -66,6 +119,8 @@ int SUT::Increment(int v) { return v + 1; }
 has two (normal / exception). `Process` calls `Calc` internally.
 
 ## Test stub
+
+> Stubs for this technique can be generated automatically with [CppStubGenerater](https://github.com/fangface-hub/CppStubGenerater).
 
 `test/SUTStub.h` declares the stub, `test/SUTStub.cpp` holds its method bodies,
 and `test/SUTReal.cpp` compiles the real SUT. The comments in the code explain
@@ -125,15 +180,23 @@ class SUTStub : public SUT {
   enum class StubTag { None, Int };
 
   struct StubConfig {
+    // Use the real implementation when true.
     bool useReal = false;
+
+    // Type of the value stored in value.
     StubTag tag = StubTag::None;
+
+    // Stub return value.
     StubValue value;
   };
 
+  // Stub configuration for each method.
   std::map<Method, StubConfig> configMap;
 
+  // Choose whether a method uses its real implementation.
   void SetUseReal(Method m, bool use) { configMap[m].useReal = use; }
 
+  // Set an int return value.
   void SetStubReturn(Method m, int v) {
     configMap[m].value.i = v;
     configMap[m].tag = StubTag::Int;
@@ -159,11 +222,15 @@ class SUTStub : public SUT {
 
 int SUTStub::Calc(int x) {
   auto& c = configMap[Method::Calc];
+
+  // If useReal is true, call the real implementation; otherwise return the stub value.
   return c.useReal ? SUT::Calc(x) : c.value.i;
 }
 
 int SUTStub::Process(int x) {
   auto& c = configMap[Method::Process];
+
+  // If useReal is true, call the real implementation; otherwise return the stub value.
   return c.useReal ? SUT::Process(x) : c.value.i;
 }
 ```
@@ -190,8 +257,8 @@ int SUTStub::Process(int x) {
 - **Inject `virtual`.** `#define Calc virtual Calc` / `#define Process virtual Process`
   around `#include "SUT.h"` make the SUT's methods virtual in the test build
   only. Include every header that must not be affected (standard and library
-  headers) **before** these macros. Keyword-like macros are formally
-  unspecified territory; it works in practice with g++/clang++.
+  headers) **before** these macros. C++ forbids defining keywords such as
+  `private` and `protected` as macros; this example depends on compiler extensions.
 - **Compile the real SUT the same way.** The production build never uses
   `SUTStub.h`. `test/SUTReal.cpp` applies the same macros while reading
   `SUT.h` and then includes the unmodified `SUT.cpp`. The `Calc(x)` call
@@ -206,8 +273,9 @@ int SUTStub::Process(int x) {
   code with a qualified call, `SUT::Calc(x)` (non-virtual, so no
   recursion); otherwise it returns the configured stub value.
 - **Return types.** To support more, add a member to `StubValue` (the union)
-  and a value to `StubTag`. One `configMap` manages methods with different
-  return types.
+  and a value to `StubTag`, and update the configuration and stub read logic.
+  One `configMap` manages different return types. This example records the tag
+  but does not check it when reading a value.
 - **`#define SUT SUTStub`** at the end of the header makes test code just
   write `SUT sut;` and get the stub. `SUTStub.cpp` undoes it with `#undef SUT`
   to name the real class.
@@ -218,6 +286,7 @@ int SUTStub::Process(int x) {
 
 ```cpp
 int main(int argc, char** argv) {
+  // Get the YAML test case directory, defaulting to test/dataset.
   const std::string dir = argc > 1 ? argv[1] : "test/dataset";
   using Method = SUT::Method;
 
@@ -247,8 +316,10 @@ int main(int argc, char** argv) {
     };
 
     if (d.contains("throws")) {
+      // Exception case example: target: Calc, x: -1, throws: true
       // CHECK that run() throws
     } else {
+      // Normal case example: target: Calc, x: 3, expected: 6
       // Normal case: compare the return value with "expected".
       CHECK(path, run() == Int(d, "expected"));
     }
@@ -256,7 +327,7 @@ int main(int argc, char** argv) {
 }
 ```
 
-Each file in `test/dataset` is one case, for example `process_calc_stubbed.yaml`:
+Each YAML file in `test/dataset` is one test case. For example, `process_calc_stubbed.yaml` stubs the internal `Calc` call to return 42 and checks that `Process` returns 43:
 
 ```yaml
 target: Process
@@ -335,4 +406,10 @@ branch of `Process` with real `Process` and a negative `x`.
 
 ---
 
-Document version: 1.3.0
+## Summary
+
+Only in the test build, this technique injects `virtual`, exposes `private` / `protected` members, and replaces `SUT` with `SUTStub`. The key benefit is routing self-calls such as `Process()` → `Calc()` to `SUTStub::Calc()` without changing the SUT. It can help when production code cannot be extensively changed and partial stubs are needed alongside high coverage.
+
+---
+
+Document version: 1.4.0
